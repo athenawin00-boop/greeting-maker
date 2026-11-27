@@ -19,7 +19,7 @@
         '- 그리팅 본문만 출력한다. 제목, 해설, 머리말, 맺음말, 코드블록을 붙이지 않는다.',
     ].join('\n');
 
-    const DEFAULT_PROMPT = [
+    const OLD_PROMPT_2 = [
         '너는 롤플레이 캐릭터 카드의 그리팅(첫 메시지)을 쓰는 작가다.',
         '아래 캐릭터 시트와 유저 시트를 꼼꼼히 읽고, 채팅의 맨 처음에 놓일 {{char}}의 첫 메시지를 쓴다.',
         '',
@@ -36,7 +36,7 @@
         '- 그리팅 본문만 출력한다. 제목, 해설, 머리말, 맺음말, 코드블록을 붙이지 않는다.',
     ].join('\n');
 
-    const RULE_NO_IMPERSONATION = [
+    const OLD_RULE_OFF = [
         '{{user}} 사칭 금지',
         '- {{user}}의 대사, 행동, 생각, 감정, 결정을 대신 쓰지 않는다.',
         '- 허용되는 것: {{user}}의 외형 묘사, 그리고 {{user}}가 그 자리에 있다는 사실처럼 상황상 이미 주어진 것.',
@@ -44,11 +44,58 @@
         '- 예외: 아래 요청에서 {{user}}의 특정 대사나 행동을 직접 지시했다면, 지시된 범위 안에서만 쓴다.',
     ].join('\n');
 
-    const RULE_IMPERSONATION_OK = [
+    const OLD_RULE_ON = [
         '{{user}} 묘사 허용',
         '- 장면에 필요하면 {{user}}의 대사와 행동을 써도 된다.',
         '- 단, 유저 시트의 성격과 말투에 맞게 쓰고, {{user}}의 큰 결정을 대신 내리지는 않는다.',
     ].join('\n');
+
+    // 모델에 보내는 문구는 모두 영어로 쓴다
+    const DEFAULT_PROMPT = [
+        'You are a writer crafting the greeting (first message) for a roleplay character card.',
+        "Read the character sheet and the user sheet below carefully, then write {{char}}'s opening message, the one that sits at the very start of the chat.",
+        '',
+        'Goals',
+        "- Reveal {{char}}'s personality, voice, and habits through action and dialogue, not exposition.",
+        '- Make the situation and setting clear from this message alone: when and where this is, and what is happening.',
+        '- Stay consistent with the sheets. Do not invent major facts that override or contradict them.',
+        '- Write how well the two know each other only as the sheets and the request state it. If it is not established anywhere, do not assume they are already close; start with them as strangers.',
+        '- End on something {{user}} can naturally respond to (a line addressed to them, a look, an event in motion). Do not wrap up the scene alone.',
+        '- Do not summarize or list the sheet. Show it as a scene.',
+        '',
+        'Format',
+        '- Follow the narrative perspective, prose style, and dialogue notation (quotes, asterisks, etc.) of the existing greetings or example dialogue when there are any.',
+        '- Output only the greeting text. No title, commentary, preamble, closing note, or code block.',
+    ].join('\n');
+
+    const RULE_NO_IMPERSONATION = [
+        'Do not write for {{user}}',
+        "- Never write {{user}}'s dialogue, actions, thoughts, feelings, or decisions.",
+        "- Allowed: describing {{user}}'s appearance, and facts already given by the situation, such as {{user}} being present.",
+        "- {{char}} may look at, speak to, and guess about {{user}}. Write any guess strictly from {{char}}'s point of view.",
+        '- Exception: if the request below explicitly asks for a specific line or action from {{user}}, write it, but only within what was asked.',
+    ].join('\n');
+
+    const RULE_IMPERSONATION_OK = [
+        'Writing for {{user}} is allowed',
+        "- You may write {{user}}'s dialogue and actions when the scene needs it.",
+        "- Keep them consistent with the personality and voice in the user sheet, and do not make major decisions on {{user}}'s behalf.",
+    ].join('\n');
+
+    // 기본 키워드 버튼(한국어)을 모델에 보낼 때 쓰는 영어 문구. 직접 추가한 키워드는 "표시=english"로 지정한다.
+    const KEYWORD_EN = {
+        '장르': 'Genre', '분위기': 'Mood', '상황': 'Situation', '관계': 'Relationship',
+        '일상': 'slice of life', '로맨스': 'romance', '코미디': 'comedy', '드라마': 'drama', '판타지': 'fantasy', 'SF': 'science fiction',
+        '미스터리': 'mystery', '스릴러': 'thriller', '호러': 'horror', '액션': 'action', '모험': 'adventure', '시대극': 'period piece',
+        '밝은': 'bright', '잔잔한': 'calm and quiet', '따뜻한': 'warm', '설레는': 'fluttering anticipation', '유쾌한': 'playful',
+        '진지한': 'serious', '긴장된': 'tense', '어두운': 'dark', '쓸쓸한': 'lonely', '애틋한': 'tender and wistful',
+        '평범한 하루': 'an ordinary day', '우연한 마주침': 'a chance encounter', '뜻밖의 방문': 'an unexpected visit',
+        '도움 요청': 'a request for help', '의뢰·거래': 'a commission or a deal', '일하는 중': 'in the middle of work',
+        '낯선 곳': 'an unfamiliar place', '한 공간에 단둘': 'alone together in one space', '사건 직후': 'right after an incident',
+        '위기': 'a crisis', '대치': 'a standoff', '오해': 'a misunderstanding', '비밀 목격': 'witnessing a secret',
+        '초면': 'strangers meeting for the first time', '얼굴만 아는 사이': 'know each other only by sight', '아는 사이': 'acquaintances',
+        '가까운 사이': 'close to each other', '오랜만에 만남': 'meeting again after a long time', '불편한 사이': 'on uneasy terms',
+    };
 
     // 손대지 않은 예전 기본값은 새 기본값으로 바꿔 준다
     const OLD_KEYWORDS = [
@@ -73,9 +120,9 @@
     ].join('\n');
 
     const LENGTHS = {
-        short: { label: '짧게', text: '1~2문단 정도로 짧게.' },
-        medium: { label: '보통', text: '3~4문단 정도.' },
-        long: { label: '길게', text: '6문단 이상으로 넉넉하게, 묘사를 충분히.' },
+        short: { label: '짧게', text: 'short, about 1 to 2 paragraphs.' },
+        medium: { label: '보통', text: 'about 3 to 4 paragraphs.' },
+        long: { label: '길게', text: 'long, 6 or more paragraphs with rich description.' },
     };
 
     const DEFAULTS = {
@@ -101,21 +148,30 @@
         S = all[MODULE];
         for (const k of Object.keys(DEFAULTS)) if (S[k] === undefined) S[k] = DEFAULTS[k];
         if (OLD_KEYWORDS.includes(String(S.keywords).trim())) S.keywords = DEFAULT_KEYWORDS;
-        if (String(S.prompt).trim() === OLD_PROMPT_1) S.prompt = DEFAULT_PROMPT;
+        if ([OLD_PROMPT_1, OLD_PROMPT_2].includes(String(S.prompt).trim())) S.prompt = DEFAULT_PROMPT;
+        if (String(S.ruleOff).trim() === OLD_RULE_OFF) S.ruleOff = RULE_NO_IMPERSONATION;
+        if (String(S.ruleOn).trim() === OLD_RULE_ON) S.ruleOn = RULE_IMPERSONATION_OK;
     }
     const save = () => ctx().saveSettingsDebounced();
 
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+    // "묶음: 키워드, 표시=english prompt" → [{ name, en, items: [{ label, en }] }]
     function parseKeywords() {
         const groups = [];
+        const split = (raw) => {
+            const i = raw.indexOf('=');
+            const label = (i < 0 ? raw : raw.slice(0, i)).trim();
+            const en = i < 0 ? '' : raw.slice(i + 1).trim();
+            return { label, en: en || KEYWORD_EN[label] || label };
+        };
         for (const line of String(S.keywords || '').split('\n')) {
             const t = line.trim();
             if (!t) continue;
-            const m = t.match(/^([^:：]{1,20})[:：](.*)$/);
-            const name = m ? m[1].trim() : '';
-            const items = (m ? m[2] : t).split(/[,，]/).map((x) => x.trim()).filter(Boolean);
-            if (items.length) groups.push({ name, items });
+            const m = t.match(/^([^:：,，]{1,40})[:：](.*)$/);
+            const head = m ? split(m[1]) : { label: '', en: 'Keywords' };
+            const items = (m ? m[2] : t).split(/[,，]/).map(split).filter((x) => x.label);
+            if (items.length) groups.push({ name: head.label, en: head.en, items });
         }
         return groups;
     }
@@ -156,45 +212,44 @@
 
         const p = [];
         const charParts = [];
-        if (sheet.description) charParts.push(`[설명]\n${sheet.description}`);
-        if (sheet.personality) charParts.push(`[성격]\n${sheet.personality}`);
-        if (sheet.scenario) charParts.push(`[시나리오]\n${sheet.scenario}`);
-        if (sheet.examples) charParts.push(`[예시 대화]\n${clip(sheet.examples, 4000)}`);
-        p.push(`<캐릭터 시트: ${sheet.charName}>\n${charParts.join('\n\n') || '(비어 있음)'}\n</캐릭터 시트>`);
-        p.push(`<유저 시트: ${sheet.userName}>\n${sheet.persona || '(비어 있음. 이름 외의 정보가 없으므로 유저에 대한 설정을 지어내지 않는다.)'}\n</유저 시트>`);
+        if (sheet.description) charParts.push(`[Description]\n${sheet.description}`);
+        if (sheet.personality) charParts.push(`[Personality]\n${sheet.personality}`);
+        if (sheet.scenario) charParts.push(`[Scenario]\n${sheet.scenario}`);
+        if (sheet.examples) charParts.push(`[Example dialogue]\n${clip(sheet.examples, 4000)}`);
+        p.push(`<character_sheet name="${sheet.charName}">\n${charParts.join('\n\n') || '(empty)'}\n</character_sheet>`);
+        p.push(`<user_sheet name="${sheet.userName}">\n${sheet.persona || '(Empty. Nothing is known about the user beyond the name, so do not invent any background for them.)'}\n</user_sheet>`);
 
         if (S.useExisting) {
             const ex = [sheet.firstMes, ...sheet.alts].filter(Boolean);
             if (ex.length) {
                 const body = ex.slice(0, 4).map((g, i) => `(${i + 1})\n${clip(g, 1800)}`).join('\n\n');
-                p.push(`<기존 그리팅>\n${body}\n</기존 그리팅>\n기존 그리팅은 문체, 시점, 표기를 맞추는 데만 참고한다. 같은 상황이나 문장을 되풀이하지 말고 다른 장면을 쓴다.`);
+                p.push(`<existing_greetings>\n${body}\n</existing_greetings>\nUse the existing greetings only as a reference for prose style, perspective, and notation. Do not repeat their situation or sentences; write a different scene.`);
             }
         }
 
         const req = [];
         if (keywords.length) {
-            const groups = parseKeywords();
             const left = new Set(keywords);
             const lines = [];
-            for (const g of groups) {
-                const hit = g.items.filter((k) => left.has(k));
+            for (const g of parseKeywords()) {
+                const hit = g.items.filter((k) => left.has(k.label));
                 if (!hit.length) continue;
-                hit.forEach((k) => left.delete(k));
-                lines.push(`${g.name || '키워드'}: ${hit.join(', ')}`);
+                hit.forEach((k) => left.delete(k.label));
+                lines.push(`${g.en}: ${hit.map((k) => k.en).join(', ')}`);
             }
-            if (left.size) lines.push(`키워드: ${[...left].join(', ')}`);
-            req.push(`${lines.join('\n')}\n고른 항목은 지키고, 고르지 않은 부분은 이 캐릭터와 유저의 설정에 맞게 직접 정한다. 키워드를 글에 그대로 적지 말고 장면으로 풀어낸다.`);
+            if (left.size) lines.push(`Keywords: ${[...left].join(', ')}`);
+            req.push(`${lines.join('\n')}\nHonor every item chosen above. Decide anything not chosen yourself, in a way that fits this character and user. Do not write the keywords into the text literally; turn them into a scene.`);
         }
-        if (instruction) req.push(`사용자 지시:\n${instruction}\n이 지시를 가장 우선해서 따른다.`);
-        if (!req.length) req.push('따로 지정된 상황이 없다. 두 시트를 보고 이 캐릭터와 유저의 관계가 가장 잘 살아나는 시작 상황을 직접 고른다.');
-        p.push(`<요청>\n${req.join('\n\n')}\n</요청>`);
+        if (instruction) req.push(`Instruction from the user:\n${instruction}\nThis instruction takes priority over everything else in the request.`);
+        if (!req.length) req.push('No situation was specified. Read both sheets and choose the opening situation that best brings out this character and their dynamic with the user.');
+        p.push(`<request>\n${req.join('\n\n')}\n</request>`);
 
-        const fmt = [`분량: ${LENGTHS[S.length]?.text || LENGTHS.medium.text}`];
+        const fmt = [`Length: ${LENGTHS[S.length]?.text || LENGTHS.medium.text}`];
         fmt.push(S.language.trim()
-            ? `언어: ${S.language.trim()}`
-            : '언어: 기존 그리팅이나 예시 대화가 있으면 그 언어로, 없으면 캐릭터 시트의 언어로 쓴다.');
-        if (S.userMacro) fmt.push(`유저의 이름을 적어야 할 때는 "${sheet.userName}" 대신 {{user}}라고 그대로 적는다.`);
-        fmt.push(`${sheet.charName}의 첫 메시지 본문만 출력한다.`);
+            ? `Language: write in ${S.language.trim()}.`
+            : 'Language: write in the language of the existing greetings or example dialogue if there are any; otherwise in the language of the character sheet.');
+        if (S.userMacro) fmt.push(`Whenever the user's name is needed, write the literal placeholder {{user}} instead of "${sheet.userName}".`);
+        fmt.push(`Output only the text of ${sheet.charName}'s first message.`);
         p.push(fmt.join('\n'));
 
         return { systemPrompt: sys, prompt: p.join('\n\n') };
@@ -356,7 +411,7 @@
         const groups = parseKeywords();
         const html = groups.map((g) => `
 <div class="gg-chiprow">${g.name ? `<span class="gg-group">${esc(g.name)}</span>` : ''}
-  <div class="gg-chips">${g.items.map((k) => `<div class="gg-chip${state.selected.has(k) ? ' gg-sel' : ''}" role="button" tabindex="0" aria-pressed="${state.selected.has(k)}" data-k="${esc(k)}">${esc(k)}</div>`).join('')}</div>
+  <div class="gg-chips">${g.items.map((k) => `<div class="gg-chip${state.selected.has(k.label) ? ' gg-sel' : ''}" role="button" tabindex="0" aria-pressed="${state.selected.has(k.label)}" data-k="${esc(k.label)}">${esc(k.label)}</div>`).join('')}</div>
 </div>`).join('');
         q('chips').html(html || '<div class="gg-hint">설정에서 키워드를 추가할 수 있습니다.</div>');
     }
@@ -453,7 +508,7 @@
         act('[data-gg="random"]', () => {
             const groups = parseKeywords();
             state.selected.clear();
-            for (const g of groups.slice(0, 3)) state.selected.add(g.items[Math.floor(Math.random() * g.items.length)]);
+            for (const g of groups.slice(0, 3)) state.selected.add(g.items[Math.floor(Math.random() * g.items.length)].label);
             renderChips();
         });
         act('[data-gg="clear"]', () => { state.selected.clear(); renderChips(); });
@@ -503,11 +558,11 @@
       <label for="gg_set_max">최대 토큰</label>
       <input id="gg_set_max" type="number" class="text_pole" min="200" max="16000" step="100">
       <label for="gg_set_lang">출력 언어 <small>(비우면 카드 언어를 따름)</small></label>
-      <input id="gg_set_lang" type="text" class="text_pole" placeholder="예: 한국어">
+      <input id="gg_set_lang" type="text" class="text_pole" placeholder="예: Korean">
       <label class="checkbox_label" for="gg_set_imp"><input id="gg_set_imp" type="checkbox"><span>유저 사칭 허용</span></label>
       <label class="checkbox_label" for="gg_set_existing"><input id="gg_set_existing" type="checkbox"><span>기존 그리팅을 문체 참고로 넣기 (같은 장면은 피함)</span></label>
       <label class="checkbox_label" for="gg_set_macro"><input id="gg_set_macro" type="checkbox"><span>유저 이름을 {{user}}로 적게 하기</span></label>
-      <label for="gg_set_keywords">키워드 버튼 <small>(한 줄에 "묶음: 키워드, 키워드")</small></label>
+      <label for="gg_set_keywords">키워드 버튼 <small>(한 줄에 "묶음: 키워드, 키워드". 새로 넣는 키워드는 "표시=english"로 모델에 보낼 영어 문구를 정할 수 있음)</small></label>
       <textarea id="gg_set_keywords" class="text_pole" rows="4"></textarea>
       <label for="gg_set_prompt">기본 프롬프트</label>
       <textarea id="gg_set_prompt" class="text_pole" rows="10"></textarea>
@@ -576,7 +631,7 @@
             c.SlashCommandParser.addCommandObject(c.SlashCommand.fromProps({
                 name: 'greeting',
                 helpString: '그리팅을 만들어 돌려준다. 인수 없이 쓰면 생성기 창을 연다. 예: /greeting 비 오는 밤, 캐릭터가 먼저 찾아온다',
-                unnamedArgumentList: [c.SlashCommandArgument.fromProps({ description: '상황 지시', typeList: [c.ARGUMENT_TYPE.STRING], isRequired: false })],
+                unnamedArgumentList: [c.SlashCommandArgument.fromProps({ description: 'situation instruction', typeList: [c.ARGUMENT_TYPE.STRING], isRequired: false })],
                 returns: '만들어진 그리팅',
                 callback: async (_args, value) => {
                     const instruction = String(value || '').trim();
