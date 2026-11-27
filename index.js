@@ -1,6 +1,7 @@
 /* Greeting Generator — 캐릭터 시트와 유저 시트를 읽어 그리팅(첫 메시지)을 만든다. */
 (() => {
     const MODULE = 'greeting_generator';
+    const VERSION = '0.1.8'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
     const ctx = () => SillyTavern.getContext();
 
     const OLD_PROMPT_1 = [
@@ -363,6 +364,11 @@
 
     async function addToChat(text) {
         if (!canSwipeIntoChat()) throw new Error('첫 메시지만 있는 채팅에서만 쓸 수 있습니다.');
+        // 실리태번은 첫 메시지뿐인 채팅을 카드가 저장될 때마다 카드 내용으로 다시 만든다.
+        // 카드에 없는 그리팅을 넣었으니, 다시 만들지 않도록 '손댄 채팅'으로 표시해 둔다.
+        const c = ctx();
+        c.chatMetadata.tainted = true;
+        await c.saveMetadata();
         await pushSwipe(text);
         const m = ctx().chat[0];
         toastr.success(`지금 채팅의 첫 메시지에 스와이프 ${m.swipe_id + 1}/${m.swipes.length}번으로 넣었습니다. 카드에는 저장하지 않았습니다.`, '그리팅 생성기', { timeOut: 7000 });
@@ -377,6 +383,7 @@
   <div class="gg-head">
     <i class="fa-solid fa-feather"></i>
     <div class="gg-title">그리팅 생성기</div>
+    <div class="gg-ver">v${VERSION}</div>
   </div>
   <div class="gg-sheets" data-gg="sheets"></div>
 
@@ -585,7 +592,7 @@
 <div class="gg-settings">
   <div class="inline-drawer">
     <div class="inline-drawer-toggle inline-drawer-header">
-      <b>그리팅 생성기</b>
+      <b>그리팅 생성기 <small>v${VERSION}</small></b>
       <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
     </div>
     <div class="inline-drawer-content"><div class="gg-set-body">

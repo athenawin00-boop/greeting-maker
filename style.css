@@ -17,6 +17,7 @@
 #gg-panel .gg-head { display: flex; align-items: center; gap: 8px; }
 #gg-panel .gg-head i { color: var(--gg-accent); }
 #gg-panel .gg-title { font-size: 17px; font-weight: 700; }
+#gg-panel .gg-ver { font-size: 12px; color: var(--gg-dim); margin-left: auto; }
 
 #gg-panel .gg-sheets {
     display: flex; flex-wrap: wrap; gap: 6px 16px;
