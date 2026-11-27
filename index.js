@@ -1,0 +1,565 @@
+/* Greeting Generator — 캐릭터 시트와 유저 시트를 읽어 그리팅(첫 메시지)을 만든다. */
+(() => {
+    const MODULE = 'greeting_generator';
+    const ctx = () => SillyTavern.getContext();
+
+    const DEFAULT_PROMPT = [
+        '너는 롤플레이 캐릭터 카드의 그리팅(첫 메시지)을 쓰는 작가다.',
+        '아래 캐릭터 시트와 유저 시트를 꼼꼼히 읽고, 채팅의 맨 처음에 놓일 {{char}}의 첫 메시지를 쓴다.',
+        '',
+        '목표',
+        '- {{char}}의 성격, 말투, 버릇이 설명이 아니라 행동과 대사로 드러나게 한다.',
+        '- 지금이 언제, 어디이고 무슨 일이 벌어지는 중인지(상황과 배경)가 첫 메시지만 읽어도 잡히게 한다.',
+        '- 시트에 적힌 설정과 두 사람의 관계를 지키고, 시트에 없는 중요한 설정을 지어내 덮어쓰지 않는다.',
+        '- {{user}}가 자연스럽게 답할 수 있도록, 반응할 거리(말 건넴, 시선, 벌어진 일)를 남기고 끝낸다. 장면을 혼자 마무리하지 않는다.',
+        '- 시트를 요약하거나 나열하지 않는다. 장면으로 보여 준다.',
+        '',
+        '형식',
+        '- 서술 시점, 문체, 대사 표기(따옴표, 별표 등)는 기존 그리팅이나 예시 대화가 있으면 그것을 따른다.',
+        '- 그리팅 본문만 출력한다. 제목, 해설, 머리말, 맺음말, 코드블록을 붙이지 않는다.',
+    ].join('\n');
+
+    const RULE_NO_IMPERSONATION = [
+        '{{user}} 사칭 금지',
+        '- {{user}}의 대사, 행동, 생각, 감정, 결정을 대신 쓰지 않는다.',
+        '- 허용되는 것: {{user}}의 외형 묘사, 그리고 {{user}}가 그 자리에 있다는 사실처럼 상황상 이미 주어진 것.',
+        '- {{char}}가 {{user}}를 바라보고, 말을 걸고, 추측하는 것은 괜찮다. 추측은 {{char}}의 시선으로만 쓴다.',
+        '- 예외: 아래 요청에서 {{user}}의 특정 대사나 행동을 직접 지시했다면, 지시된 범위 안에서만 쓴다.',
+    ].join('\n');
+
+    const RULE_IMPERSONATION_OK = [
+        '{{user}} 묘사 허용',
+        '- 장면에 필요하면 {{user}}의 대사와 행동을 써도 된다.',
+        '- 단, 유저 시트의 성격과 말투에 맞게 쓰고, {{user}}의 큰 결정을 대신 내리지는 않는다.',
+    ].join('\n');
+
+    const DEFAULT_KEYWORDS = [
+        '장르: 일상, 로맨스, 코미디, 미스터리, 스릴러, 호러, 판타지, 액션, 앵스트, 힐링, SF, 시대극',
+        '상황: 첫 만남, 재회, 우연한 마주침, 다툰 뒤, 비 오는 밤, 이른 아침, 위기 상황, 비밀 발각, 동거, 여행',
+        '분위기: 달달, 긴장감, 혐관, 짝사랑, 느긋함, 쓸쓸함',
+    ].join('\n');
+
+    const LENGTHS = {
+        short: { label: '짧게', text: '1~2문단 정도로 짧게.' },
+        medium: { label: '보통', text: '3~4문단 정도.' },
+        long: { label: '길게', text: '6문단 이상으로 넉넉하게, 묘사를 충분히.' },
+    };
+
+    const DEFAULTS = {
+        profileId: '',
+        maxTokens: 2000,
+        prompt: DEFAULT_PROMPT,
+        ruleOff: RULE_NO_IMPERSONATION,
+        ruleOn: RULE_IMPERSONATION_OK,
+        keywords: DEFAULT_KEYWORDS,
+        language: '',
+        allowImpersonation: false,
+        length: 'medium',
+        useExisting: true,
+        userMacro: true,
+    };
+
+    let S;
+    const state = { selected: new Set(), instruction: '', results: [], index: -1, busy: false, runId: 0, lastPrompt: null };
+
+    function loadSettings() {
+        const all = ctx().extensionSettings;
+        if (!all[MODULE]) all[MODULE] = {};
+        S = all[MODULE];
+        for (const k of Object.keys(DEFAULTS)) if (S[k] === undefined) S[k] = DEFAULTS[k];
+    }
+    const save = () => ctx().saveSettingsDebounced();
+
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    function parseKeywords() {
+        const groups = [];
+        for (const line of String(S.keywords || '').split('\n')) {
+            const t = line.trim();
+            if (!t) continue;
+            const m = t.match(/^([^:：]{1,20})[:：](.*)$/);
+            const name = m ? m[1].trim() : '';
+            const items = (m ? m[2] : t).split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+            if (items.length) groups.push({ name, items });
+        }
+        return groups;
+    }
+
+    /* ---------- 시트 읽기 ---------- */
+    async function readSheets() {
+        const c = ctx();
+        if (c.groupId) throw new Error('그룹 채팅에서는 쓸 수 없습니다. 캐릭터 하나를 열어 주세요.');
+        const chid = c.characterId;
+        if (chid === undefined || chid === null || !c.characters[chid]) throw new Error('먼저 캐릭터를 선택해 주세요.');
+        try { await c.unshallowCharacter?.(chid); } catch { /* 무시 */ }
+        const ch = ctx().characters[chid];
+        const f = c.getCharacterCardFields({ chid: Number(chid) });
+        const sub = (t) => (t ? c.substituteParams(String(t)) : '');
+        const alts = Array.isArray(ch.data?.alternate_greetings) ? ch.data.alternate_greetings : [];
+        return {
+            chid: Number(chid),
+            avatar: ch.avatar,
+            charName: ch.name,
+            userName: c.name1,
+            description: f.description || '',
+            personality: f.personality || '',
+            scenario: f.scenario || '',
+            examples: sub(ch.mes_example || ch.data?.mes_example || '').trim(),
+            persona: f.persona || '',
+            firstMes: sub(ch.first_mes || '').trim(),
+            alts: alts.map((x) => sub(x).trim()).filter(Boolean),
+            rawFirstMes: ch.first_mes || '',
+            rawAlts: alts.slice(),
+        };
+    }
+
+    const clip = (t, n) => (t.length > n ? t.slice(0, Math.floor(n * 0.7)) + '\n…(중략)…\n' + t.slice(-Math.floor(n * 0.3)) : t);
+
+    function buildPrompt(sheet, { keywords, instruction }) {
+        const fill = (t) => String(t).replaceAll('{{char}}', sheet.charName).replaceAll('{{user}}', sheet.userName);
+        const sys = [fill(S.prompt), '', fill(S.allowImpersonation ? S.ruleOn : S.ruleOff)].join('\n').trim();
+
+        const p = [];
+        const charParts = [];
+        if (sheet.description) charParts.push(`[설명]\n${sheet.description}`);
+        if (sheet.personality) charParts.push(`[성격]\n${sheet.personality}`);
+        if (sheet.scenario) charParts.push(`[시나리오]\n${sheet.scenario}`);
+        if (sheet.examples) charParts.push(`[예시 대화]\n${clip(sheet.examples, 4000)}`);
+        p.push(`<캐릭터 시트: ${sheet.charName}>\n${charParts.join('\n\n') || '(비어 있음)'}\n</캐릭터 시트>`);
+        p.push(`<유저 시트: ${sheet.userName}>\n${sheet.persona || '(비어 있음. 이름 외의 정보가 없으므로 유저에 대한 설정을 지어내지 않는다.)'}\n</유저 시트>`);
+
+        if (S.useExisting) {
+            const ex = [sheet.firstMes, ...sheet.alts].filter(Boolean);
+            if (ex.length) {
+                const body = ex.slice(0, 4).map((g, i) => `(${i + 1})\n${clip(g, 1800)}`).join('\n\n');
+                p.push(`<기존 그리팅>\n${body}\n</기존 그리팅>\n기존 그리팅은 문체, 시점, 표기를 맞추는 데만 참고한다. 같은 상황이나 문장을 되풀이하지 말고 다른 장면을 쓴다.`);
+            }
+        }
+
+        const req = [];
+        if (keywords.length) req.push(`키워드: ${keywords.join(', ')}\n이 키워드의 장르와 분위기가 살아나는 상황을 캐릭터에 맞게 고른다.`);
+        if (instruction) req.push(`사용자 지시:\n${instruction}\n이 지시를 가장 우선해서 따른다.`);
+        if (!req.length) req.push('따로 지정된 상황이 없다. 두 시트를 보고 이 캐릭터와 유저의 관계가 가장 잘 살아나는 시작 상황을 직접 고른다.');
+        p.push(`<요청>\n${req.join('\n\n')}\n</요청>`);
+
+        const fmt = [`분량: ${LENGTHS[S.length]?.text || LENGTHS.medium.text}`];
+        fmt.push(S.language.trim()
+            ? `언어: ${S.language.trim()}`
+            : '언어: 기존 그리팅이나 예시 대화가 있으면 그 언어로, 없으면 캐릭터 시트의 언어로 쓴다.');
+        if (S.userMacro) fmt.push(`유저의 이름을 적어야 할 때는 "${sheet.userName}" 대신 {{user}}라고 그대로 적는다.`);
+        fmt.push(`${sheet.charName}의 첫 메시지 본문만 출력한다.`);
+        p.push(fmt.join('\n'));
+
+        return { systemPrompt: sys, prompt: p.join('\n\n') };
+    }
+
+    /* ---------- 모델 호출 ---------- */
+    function getProfiles() {
+        try { return ctx().ConnectionManagerRequestService.getSupportedProfiles() || []; } catch { return []; }
+    }
+
+    async function callModel(sys, prompt, max) {
+        const c = ctx();
+        if (S.profileId && getProfiles().some((p) => p.id === S.profileId)) {
+            const CM = c.ConnectionManagerRequestService;
+            const msgs = CM.constructPrompt([{ role: 'system', content: sys }, { role: 'user', content: prompt }], S.profileId);
+            const res = await CM.sendRequest(S.profileId, msgs, max, { stream: false, extractData: true, includePreset: true, includeInstruct: true });
+            return typeof res === 'string' ? res : (res?.content ?? '');
+        }
+        return await c.generateRaw({ systemPrompt: sys, prompt, responseLength: max, trimNames: false });
+    }
+
+    function cleanOutput(text, sheet) {
+        let t = String(text ?? '');
+        t = t.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '');
+        t = t.replace(/^[\s\S]*<\/(think|thinking|reasoning)>/i, '');
+        t = t.trim();
+        const fence = t.match(/^```[a-z]*\n([\s\S]*?)\n```$/i);
+        if (fence) t = fence[1].trim();
+        const nameRe = new RegExp('^' + sheet.charName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[:：]\\s*');
+        t = t.replace(nameRe, '');
+        return t.trim();
+    }
+
+    async function generate({ keywords, instruction }) {
+        const sheet = await readSheets();
+        const { systemPrompt, prompt } = buildPrompt(sheet, { keywords, instruction });
+        state.lastPrompt = { systemPrompt, prompt };
+        const raw = await callModel(systemPrompt, prompt, Number(S.maxTokens) || 2000);
+        const text = cleanOutput(raw, sheet);
+        if (!text) throw new Error('모델이 빈 답을 보냈습니다. 추론 모델이라면 설정에서 최대 토큰을 올려 보세요.');
+        return text;
+    }
+
+    /* ---------- 저장 ---------- */
+    async function mergeCharacter(sheet, patch) {
+        const c = ctx();
+        const res = await fetch('/api/characters/merge-attributes', {
+            method: 'POST',
+            headers: c.getRequestHeaders(),
+            body: JSON.stringify({ avatar: sheet.avatar, ...patch }),
+        });
+        if (!res.ok) throw new Error(`저장 실패 (${res.status})`);
+        await c.getOneCharacter(sheet.avatar);
+        const idx = ctx().characters.findIndex((x) => x.avatar === sheet.avatar);
+        try { await c.eventSource.emit(c.eventTypes.CHARACTER_EDITED, { detail: { id: idx, character: ctx().characters[idx] } }); } catch { /* 무시 */ }
+    }
+
+    async function saveAsAlternate(text) {
+        const sheet = await readSheets();
+        await mergeCharacter(sheet, { data: { alternate_greetings: [...sheet.rawAlts, text] } });
+        toastr.success(`추가 그리팅 ${sheet.rawAlts.length + 1}번으로 저장했습니다. 새 채팅에서 스와이프로 고를 수 있습니다.`, '그리팅 생성기');
+    }
+
+    async function saveAsFirst(text) {
+        const c = ctx();
+        const sheet = await readSheets();
+        const old = sheet.rawFirstMes.trim();
+        if (old) {
+            const ok = await c.callGenericPopup('첫 메시지를 이 그리팅으로 바꿉니다.<br>기존 첫 메시지는 지우지 않고 추가 그리팅으로 옮깁니다.', c.POPUP_TYPE.CONFIRM);
+            if (!ok) return;
+        }
+        const patch = { first_mes: text, data: { first_mes: text } };
+        if (old) patch.data.alternate_greetings = [...sheet.rawAlts, sheet.rawFirstMes];
+        await mergeCharacter(sheet, patch);
+        if (ctx().characterId !== undefined && Number(ctx().characterId) === sheet.chid) $('#firstmessage_textarea').val(text);
+        toastr.success(old ? '첫 메시지를 바꾸고, 기존 것은 추가 그리팅으로 옮겼습니다.' : '첫 메시지로 저장했습니다.', '그리팅 생성기');
+    }
+
+    function canSwipeIntoChat() {
+        const c = ctx();
+        return !c.groupId && c.characterId !== undefined && c.chat.length === 1 && !c.chat[0].is_user && !c.chat[0].is_system;
+    }
+
+    async function addToChat(text) {
+        const c = ctx();
+        if (!canSwipeIntoChat()) throw new Error('첫 메시지만 있는 채팅에서만 쓸 수 있습니다.');
+        const m = c.chat[0];
+        const out = c.substituteParams(text);
+        if (!Array.isArray(m.swipes) || !m.swipes.length) { m.swipes = [m.mes]; m.swipe_id = 0; m.swipe_info = [{ send_date: m.send_date, extra: {} }]; }
+        if (!Array.isArray(m.swipe_info)) m.swipe_info = m.swipes.map(() => ({ send_date: m.send_date, extra: {} }));
+        m.swipes.push(out);
+        m.swipe_info.push({ send_date: m.send_date, extra: {} });
+        m.swipe_id = m.swipes.length - 1;
+        m.mes = out;
+        await c.saveChat();
+        await c.reloadCurrentChat();
+        toastr.success('지금 채팅의 첫 메시지에 스와이프로 넣었습니다.', '그리팅 생성기');
+    }
+
+    /* ---------- 패널 ---------- */
+    let $panel = null;
+
+    function panelHtml() {
+        return `
+<div id="gg-panel">
+  <div class="gg-head">
+    <i class="fa-solid fa-feather"></i>
+    <div class="gg-title">그리팅 생성기</div>
+  </div>
+  <div class="gg-sheets" data-gg="sheets"></div>
+
+  <div class="gg-sec">
+    <div class="gg-label">키워드 <span class="gg-hint">골라도 되고 비워도 됩니다</span>
+      <div class="gg-mini" role="button" tabindex="0" data-gg="random" title="키워드 무작위로 고르기"><i class="fa-solid fa-dice"></i></div>
+      <div class="gg-mini" role="button" tabindex="0" data-gg="clear" title="선택 지우기"><i class="fa-solid fa-xmark"></i></div>
+    </div>
+    <div data-gg="chips"></div>
+  </div>
+
+  <div class="gg-sec">
+    <div class="gg-label">직접 지시 <span class="gg-hint">비우면 AI가 상황을 고릅니다</span></div>
+    <textarea class="gg-input text_pole" data-gg="instruction" rows="3" placeholder="예: 비 오는 날 우산 없이 서 있는 장면으로. 캐릭터가 먼저 말을 건다."></textarea>
+  </div>
+
+  <div class="gg-sec gg-opts">
+    <div class="gg-seg" data-gg="length"></div>
+    <div class="gg-toggle" role="button" tabindex="0" data-gg="imp" title="켜면 유저의 대사와 행동도 쓸 수 있습니다. 꺼도 직접 지시한 내용은 따릅니다.">
+      <span class="gg-switch"></span><span>유저 사칭 허용</span>
+    </div>
+  </div>
+
+  <div class="gg-actions">
+    <div class="gg-btn gg-primary" role="button" tabindex="0" data-gg="go"><i class="fa-solid fa-wand-magic-sparkles"></i><span>생성</span></div>
+    <div class="gg-status" data-gg="status"></div>
+  </div>
+
+  <div class="gg-result" data-gg="resultbox" hidden>
+    <div class="gg-label">결과 <span class="gg-hint">고쳐 쓴 뒤 저장할 수 있습니다</span>
+      <div class="gg-nav">
+        <div class="gg-mini" role="button" tabindex="0" data-gg="prev" title="이전 결과"><i class="fa-solid fa-chevron-left"></i></div>
+        <span data-gg="count"></span>
+        <div class="gg-mini" role="button" tabindex="0" data-gg="next" title="다음 결과"><i class="fa-solid fa-chevron-right"></i></div>
+      </div>
+    </div>
+    <textarea class="gg-input gg-out text_pole" data-gg="out" rows="12"></textarea>
+    <div class="gg-save">
+      <div class="gg-btn" role="button" tabindex="0" data-gg="alt"><i class="fa-solid fa-plus"></i><span>추가 그리팅으로 저장</span></div>
+      <div class="gg-btn" role="button" tabindex="0" data-gg="first"><i class="fa-solid fa-pen-nib"></i><span>첫 메시지로</span></div>
+      <div class="gg-btn" role="button" tabindex="0" data-gg="chat"><i class="fa-solid fa-comment-dots"></i><span>지금 채팅에 넣기</span></div>
+      <div class="gg-btn" role="button" tabindex="0" data-gg="copy"><i class="fa-solid fa-copy"></i><span>복사</span></div>
+    </div>
+  </div>
+</div>`;
+    }
+
+    const q = (name) => $panel.find(`[data-gg="${name}"]`);
+
+    function renderChips() {
+        const groups = parseKeywords();
+        const html = groups.map((g) => `
+<div class="gg-chiprow">${g.name ? `<span class="gg-group">${esc(g.name)}</span>` : ''}
+  <div class="gg-chips">${g.items.map((k) => `<div class="gg-chip${state.selected.has(k) ? ' gg-sel' : ''}" role="button" tabindex="0" aria-pressed="${state.selected.has(k)}" data-k="${esc(k)}">${esc(k)}</div>`).join('')}</div>
+</div>`).join('');
+        q('chips').html(html || '<div class="gg-hint">설정에서 키워드를 추가할 수 있습니다.</div>');
+    }
+
+    function renderOpts() {
+        q('length').html(Object.entries(LENGTHS).map(([k, v]) => `<div class="gg-segitem${S.length === k ? ' gg-sel' : ''}" role="button" tabindex="0" data-len="${k}">${v.label}</div>`).join(''));
+        q('imp').toggleClass('gg-on', !!S.allowImpersonation).attr('aria-pressed', String(!!S.allowImpersonation));
+    }
+
+    async function renderSheets() {
+        try {
+            const s = await readSheets();
+            const charLen = (s.description + s.personality + s.scenario).length;
+            q('sheets').removeClass('gg-err').html(
+                `<span><i class="fa-solid fa-masks-theater"></i> ${esc(s.charName)} <em>${charLen.toLocaleString()}자</em></span>` +
+                `<span><i class="fa-solid fa-user"></i> ${esc(s.userName)} <em>${s.persona ? s.persona.length.toLocaleString() + '자' : '시트 없음'}</em></span>`);
+            q('go').removeClass('gg-disabled');
+        } catch (e) {
+            q('sheets').addClass('gg-err').text(e.message);
+            q('go').addClass('gg-disabled');
+        }
+    }
+
+    function renderResult() {
+        const has = state.index >= 0 && state.results.length > 0;
+        q('resultbox').prop('hidden', !has);
+        if (!has) return;
+        q('out').val(state.results[state.index]);
+        q('count').text(`${state.index + 1} / ${state.results.length}`);
+        q('prev').toggleClass('gg-disabled', state.index <= 0);
+        q('next').toggleClass('gg-disabled', state.index >= state.results.length - 1);
+        q('chat').toggleClass('gg-disabled', !canSwipeIntoChat());
+    }
+
+    function setBusy(b) {
+        state.busy = b;
+        const $go = q('go');
+        $go.toggleClass('gg-busy', b);
+        $go.find('i').attr('class', b ? 'fa-solid fa-stop' : 'fa-solid fa-wand-magic-sparkles');
+        $go.find('span').text(b ? '중지' : (state.results.length ? '다시 생성' : '생성'));
+        q('status').text(b ? '쓰는 중…' : '');
+    }
+
+    async function onGo() {
+        if (q('go').hasClass('gg-disabled')) return;
+        if (state.busy) {
+            state.runId++;
+            try { ctx().stopGeneration?.(); } catch { /* 무시 */ }
+            setBusy(false);
+            q('status').text('중지했습니다.');
+            return;
+        }
+        const run = ++state.runId;
+        setBusy(true);
+        try {
+            const text = await generate({ keywords: [...state.selected], instruction: state.instruction.trim() });
+            if (run !== state.runId) return;
+            state.results.push(text);
+            state.index = state.results.length - 1;
+            setBusy(false);
+            renderResult();
+            q('resultbox')[0]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        } catch (e) {
+            if (run !== state.runId) return;
+            console.error('[Greeting Generator]', e);
+            setBusy(false);
+            q('status').text(e?.message || '생성에 실패했습니다.');
+            toastr.error(e?.message || '생성에 실패했습니다.', '그리팅 생성기');
+        }
+    }
+
+    async function withText(fn) {
+        const text = String(q('out').val() || '').trim();
+        if (!text) return;
+        try { await fn(text); } catch (e) { console.error('[Greeting Generator]', e); toastr.error(e?.message || '실패했습니다.', '그리팅 생성기'); }
+        renderResult();
+    }
+
+    function buildPanel() {
+        $panel = $(panelHtml());
+        const act = (sel, fn) => {
+            $panel.on('click', sel, function (e) { if ($(this).hasClass('gg-disabled')) return; fn.call(this, e); });
+            $panel.on('keydown', sel, function (e) {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault(); e.stopPropagation();
+                if (!$(this).hasClass('gg-disabled')) fn.call(this, e);
+            });
+        };
+        act('.gg-chip', function () {
+            const k = String($(this).data('k'));
+            if (state.selected.has(k)) state.selected.delete(k); else state.selected.add(k);
+            renderChips();
+        });
+        act('[data-gg="random"]', () => {
+            const groups = parseKeywords();
+            state.selected.clear();
+            for (const g of groups.slice(0, 3)) state.selected.add(g.items[Math.floor(Math.random() * g.items.length)]);
+            renderChips();
+        });
+        act('[data-gg="clear"]', () => { state.selected.clear(); renderChips(); });
+        act('.gg-segitem', function () { S.length = String($(this).data('len')); save(); renderOpts(); });
+        act('[data-gg="imp"]', () => { S.allowImpersonation = !S.allowImpersonation; save(); renderOpts(); $('#gg_set_imp').prop('checked', S.allowImpersonation); });
+        act('[data-gg="go"]', onGo);
+        act('[data-gg="prev"]', () => { state.index--; renderResult(); });
+        act('[data-gg="next"]', () => { state.index++; renderResult(); });
+        act('[data-gg="alt"]', () => withText(saveAsAlternate));
+        act('[data-gg="first"]', () => withText(saveAsFirst));
+        act('[data-gg="chat"]', () => withText(addToChat));
+        act('[data-gg="copy"]', () => withText(async (t) => { await navigator.clipboard.writeText(t); toastr.info('복사했습니다.', '그리팅 생성기'); }));
+        $panel.on('input', '[data-gg="instruction"]', function () { state.instruction = String($(this).val()); });
+        $panel.on('input', '[data-gg="out"]', function () { if (state.index >= 0) state.results[state.index] = String($(this).val()); });
+        // 팝업이 Enter로 닫히지 않게 한다
+        $panel.on('keydown', 'textarea', (e) => { if (e.key === 'Enter') e.stopPropagation(); });
+    }
+
+    let lastAvatar = null;
+    async function openPanel() {
+        const c = ctx();
+        if (!$panel) buildPanel();
+        const avatar = c.characters[c.characterId]?.avatar ?? null;
+        if (avatar !== lastAvatar) { state.results = []; state.index = -1; lastAvatar = avatar; }
+        renderChips();
+        renderOpts();
+        q('instruction').val(state.instruction);
+        setBusy(state.busy);
+        renderResult();
+        renderSheets();
+        await c.callGenericPopup($panel, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, okButton: '닫기', allowVerticalScrolling: true });
+    }
+
+    /* ---------- 설정 ---------- */
+    function buildSettings() {
+        const html = `
+<div class="gg-settings">
+  <div class="inline-drawer">
+    <div class="inline-drawer-toggle inline-drawer-header">
+      <b>그리팅 생성기</b>
+      <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+    </div>
+    <div class="inline-drawer-content"><div class="gg-set-body">
+      <div class="menu_button menu_button_icon" id="gg_set_open"><i class="fa-solid fa-feather"></i><span>생성기 열기</span></div>
+      <label for="gg_set_profile">연결 프로필 <small>(비우면 지금 연결된 메인 모델)</small></label>
+      <select id="gg_set_profile" class="text_pole"></select>
+      <label for="gg_set_max">최대 토큰</label>
+      <input id="gg_set_max" type="number" class="text_pole" min="200" max="16000" step="100">
+      <label for="gg_set_lang">출력 언어 <small>(비우면 카드 언어를 따름)</small></label>
+      <input id="gg_set_lang" type="text" class="text_pole" placeholder="예: 한국어">
+      <label class="checkbox_label" for="gg_set_imp"><input id="gg_set_imp" type="checkbox"><span>유저 사칭 허용</span></label>
+      <label class="checkbox_label" for="gg_set_existing"><input id="gg_set_existing" type="checkbox"><span>기존 그리팅을 문체 참고로 넣기 (같은 장면은 피함)</span></label>
+      <label class="checkbox_label" for="gg_set_macro"><input id="gg_set_macro" type="checkbox"><span>유저 이름을 {{user}}로 적게 하기</span></label>
+      <label for="gg_set_keywords">키워드 버튼 <small>(한 줄에 "묶음: 키워드, 키워드")</small></label>
+      <textarea id="gg_set_keywords" class="text_pole" rows="4"></textarea>
+      <label for="gg_set_prompt">기본 프롬프트</label>
+      <textarea id="gg_set_prompt" class="text_pole" rows="10"></textarea>
+      <label for="gg_set_ruleoff">사칭 금지일 때 붙는 규칙</label>
+      <textarea id="gg_set_ruleoff" class="text_pole" rows="5"></textarea>
+      <label for="gg_set_ruleon">사칭 허용일 때 붙는 규칙</label>
+      <textarea id="gg_set_ruleon" class="text_pole" rows="3"></textarea>
+      <div class="menu_button menu_button_icon" id="gg_set_reset"><i class="fa-solid fa-rotate"></i><span>프롬프트·키워드 기본값으로</span></div>
+    </div></div>
+  </div>
+</div>`;
+        $('#extensions_settings2').append(html);
+
+        const fillProfiles = () => {
+            const $s = $('#gg_set_profile').empty().append('<option value="">메인 모델 사용</option>');
+            for (const p of getProfiles()) $s.append($('<option>').val(p.id).text(p.name));
+            $s.val(S.profileId || '');
+            if ($s.val() !== (S.profileId || '')) $s.val('');
+        };
+        const fillTexts = () => {
+            $('#gg_set_keywords').val(S.keywords);
+            $('#gg_set_prompt').val(S.prompt);
+            $('#gg_set_ruleoff').val(S.ruleOff);
+            $('#gg_set_ruleon').val(S.ruleOn);
+        };
+        fillProfiles();
+        fillTexts();
+        $('#gg_set_max').val(S.maxTokens);
+        $('#gg_set_lang').val(S.language);
+        $('#gg_set_imp').prop('checked', S.allowImpersonation);
+        $('#gg_set_existing').prop('checked', S.useExisting);
+        $('#gg_set_macro').prop('checked', S.userMacro);
+
+        $('#gg_set_open').on('click', openPanel);
+        $('#gg_set_profile').on('focus mousedown', fillProfiles).on('change', function () { S.profileId = String($(this).val()); save(); });
+        $('#gg_set_max').on('input', function () { S.maxTokens = Math.max(200, Number($(this).val()) || 2000); save(); });
+        $('#gg_set_lang').on('input', function () { S.language = String($(this).val()); save(); });
+        $('#gg_set_imp').on('change', function () { S.allowImpersonation = this.checked; save(); if ($panel) renderOpts(); });
+        $('#gg_set_existing').on('change', function () { S.useExisting = this.checked; save(); });
+        $('#gg_set_macro').on('change', function () { S.userMacro = this.checked; save(); });
+        $('#gg_set_keywords').on('input', function () { S.keywords = String($(this).val()); save(); });
+        $('#gg_set_prompt').on('input', function () { S.prompt = String($(this).val()); save(); });
+        $('#gg_set_ruleoff').on('input', function () { S.ruleOff = String($(this).val()); save(); });
+        $('#gg_set_ruleon').on('input', function () { S.ruleOn = String($(this).val()); save(); });
+        $('#gg_set_reset').on('click', () => {
+            S.prompt = DEFAULT_PROMPT; S.ruleOff = RULE_NO_IMPERSONATION; S.ruleOn = RULE_IMPERSONATION_OK; S.keywords = DEFAULT_KEYWORDS;
+            save(); fillTexts();
+            toastr.info('기본값으로 되돌렸습니다.', '그리팅 생성기');
+        });
+        const c = ctx();
+        if (c.eventTypes.CONNECTION_PROFILE_LOADED) c.eventSource.on(c.eventTypes.CONNECTION_PROFILE_LOADED, fillProfiles);
+    }
+
+    /* ---------- 진입점 ---------- */
+    function addEntryPoints() {
+        if (!$('#gg_wand').length) {
+            $('#extensionsMenu').append(`
+<div id="gg_wand_container" class="extension_container">
+  <div id="gg_wand" class="list-group-item flex-container flexGap5 interactable" tabindex="0" role="button">
+    <div class="fa-solid fa-feather extensionsMenuExtensionButton"></div><span>그리팅 생성기</span>
+  </div>
+</div>`);
+            $('#gg_wand').on('click', openPanel);
+        }
+        if (!$('#gg_card_btn').length) {
+            const $btn = $('<div id="gg_card_btn" class="menu_button menu_button_icon margin0" title="그리팅 생성기"><i class="fa-solid fa-feather"></i><span>생성</span></div>');
+            $('.open_alternate_greetings').first().after($btn);
+            $btn.on('click', openPanel);
+        }
+    }
+
+    function addSlashCommand() {
+        const c = ctx();
+        try {
+            c.SlashCommandParser.addCommandObject(c.SlashCommand.fromProps({
+                name: 'greeting',
+                helpString: '그리팅을 만들어 돌려준다. 인수 없이 쓰면 생성기 창을 연다. 예: /greeting 비 오는 밤, 캐릭터가 먼저 찾아온다',
+                unnamedArgumentList: [c.SlashCommandArgument.fromProps({ description: '상황 지시', typeList: [c.ARGUMENT_TYPE.STRING], isRequired: false })],
+                returns: '만들어진 그리팅',
+                callback: async (_args, value) => {
+                    const instruction = String(value || '').trim();
+                    if (!instruction) { openPanel(); return ''; }
+                    try { return await generate({ keywords: [], instruction }); } catch (e) { toastr.error(e?.message || '생성에 실패했습니다.', '그리팅 생성기'); return ''; }
+                },
+            }));
+        } catch (e) { console.warn('[Greeting Generator] 슬래시 명령 등록 실패', e); }
+    }
+
+    jQuery(async () => {
+        loadSettings();
+        buildSettings();
+        addEntryPoints();
+        addSlashCommand();
+        const c = ctx();
+        c.eventSource.on(c.eventTypes.CHAT_CHANGED, () => {
+            const avatar = ctx().characters[ctx().characterId]?.avatar ?? null;
+            if (avatar !== lastAvatar) { state.results = []; state.index = -1; lastAvatar = avatar; }
+            if ($panel) { renderSheets(); renderResult(); }
+        });
+        globalThis.GreetingGenerator = { state, get settings() { return S; }, open: openPanel, buildPrompt, readSheets };
+    });
+})();

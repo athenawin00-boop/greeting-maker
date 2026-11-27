@@ -1,0 +1,14 @@
+{
+    "display_name": "Greeting Generator",
+    "loading_order": 100,
+    "requires": [],
+    "optional": [
+        "connection-manager"
+    ],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "athenawin00-boop",
+    "version": "0.1.0",
+    "auto_update": false,
+    "homePage": "https://github.com/athenawin00-boop/greeting-maker"
+}

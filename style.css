@@ -1,0 +1,160 @@
+#gg-panel {
+    --gg-fg: var(--SmartThemeBodyColor, #ddd);
+    --gg-accent: var(--SmartThemeQuoteColor, #e0a060);
+    --gg-line: color-mix(in srgb, var(--gg-fg) 22%, transparent);
+    --gg-soft: color-mix(in srgb, var(--gg-fg) 8%, transparent);
+    --gg-dim: color-mix(in srgb, var(--gg-fg) 62%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    text-align: left;
+    color: var(--gg-fg);
+    font-size: 14px;
+    line-height: 1.45;
+}
+#gg-panel *, #gg-panel *::before { box-sizing: border-box; }
+
+#gg-panel .gg-head { display: flex; align-items: center; gap: 8px; }
+#gg-panel .gg-head i { color: var(--gg-accent); }
+#gg-panel .gg-title { font-size: 17px; font-weight: 700; }
+
+#gg-panel .gg-sheets {
+    display: flex; flex-wrap: wrap; gap: 6px 16px;
+    padding: 8px 12px;
+    border: 1px solid var(--gg-line);
+    border-radius: 8px !important;
+    background: var(--gg-soft);
+    font-size: 13px;
+}
+#gg-panel .gg-sheets span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+#gg-panel .gg-sheets i { color: var(--gg-dim); width: 16px; text-align: center; }
+#gg-panel .gg-sheets em { font-style: normal; color: var(--gg-dim); }
+#gg-panel .gg-sheets.gg-err { color: var(--gg-accent); }
+
+#gg-panel .gg-sec { display: flex; flex-direction: column; gap: 8px; }
+#gg-panel .gg-label { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+#gg-panel .gg-hint { font-weight: 400; font-size: 12px; color: var(--gg-dim); flex: 1; min-width: 0; }
+#gg-panel .gg-nav { display: flex; align-items: center; gap: 4px; font-weight: 400; font-size: 12px; color: var(--gg-dim); white-space: nowrap; }
+
+#gg-panel .gg-mini {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; flex: none;
+    border: 1px solid var(--gg-line) !important;
+    border-radius: 8px !important;
+    background: transparent !important;
+    color: var(--gg-dim) !important;
+    cursor: pointer; font-size: 13px;
+}
+
+#gg-panel .gg-chiprow { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
+#gg-panel .gg-group { flex: none; width: 44px; padding-top: 7px; font-size: 12px; color: var(--gg-dim); }
+#gg-panel .gg-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+#gg-panel .gg-chip {
+    padding: 6px 12px; min-height: 32px;
+    display: inline-flex; align-items: center;
+    border: 1px solid var(--gg-line) !important;
+    border-radius: 999px !important;
+    background: var(--gg-soft) !important;
+    color: var(--gg-fg) !important;
+    cursor: pointer; user-select: none; font-size: 13px;
+}
+#gg-panel .gg-chip.gg-sel,
+#gg-panel .gg-segitem.gg-sel {
+    background: color-mix(in srgb, var(--gg-accent) 24%, transparent) !important;
+    border-color: var(--gg-accent) !important;
+    font-weight: 700;
+}
+
+#gg-panel .gg-input {
+    width: 100%; margin: 0;
+    font-size: 16px; line-height: 1.5;
+    resize: vertical;
+    border-radius: 8px !important;
+}
+#gg-panel .gg-out { min-height: 220px; }
+
+#gg-panel .gg-opts { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+#gg-panel .gg-seg { display: inline-flex; border: 1px solid var(--gg-line); border-radius: 8px !important; overflow: hidden; }
+#gg-panel .gg-segitem {
+    padding: 6px 14px; min-height: 34px;
+    display: inline-flex; align-items: center;
+    border: 1px solid transparent !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    color: var(--gg-fg) !important;
+    cursor: pointer; font-size: 13px;
+}
+#gg-panel .gg-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; cursor: pointer; user-select: none; font-size: 13px; }
+#gg-panel .gg-switch {
+    position: relative; width: 36px; height: 20px; flex: none;
+    border-radius: 999px !important;
+    border: 1px solid var(--gg-line);
+    background: var(--gg-soft);
+    transition: background .15s;
+}
+#gg-panel .gg-switch::after {
+    content: ''; position: absolute; top: 2px; left: 2px;
+    width: 14px; height: 14px;
+    border-radius: 50% !important;
+    background: var(--gg-dim);
+    transition: transform .15s, background .15s;
+}
+#gg-panel .gg-toggle.gg-on .gg-switch { background: color-mix(in srgb, var(--gg-accent) 35%, transparent); border-color: var(--gg-accent); }
+#gg-panel .gg-toggle.gg-on .gg-switch::after { transform: translateX(16px); background: var(--gg-accent); }
+
+#gg-panel .gg-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+#gg-panel .gg-status { font-size: 13px; color: var(--gg-dim); flex: 1; min-width: 0; }
+#gg-panel .gg-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 8px 14px; min-height: 38px;
+    border: 1px solid var(--gg-line) !important;
+    border-radius: 8px !important;
+    background: var(--gg-soft) !important;
+    color: var(--gg-fg) !important;
+    cursor: pointer; user-select: none; font-size: 13px; white-space: nowrap;
+}
+#gg-panel .gg-btn.gg-primary {
+    padding: 8px 22px;
+    border-color: var(--gg-accent) !important;
+    background: color-mix(in srgb, var(--gg-accent) 24%, transparent) !important;
+    font-weight: 700; font-size: 14px;
+}
+#gg-panel .gg-btn.gg-busy i { animation: gg-pulse 1s ease-in-out infinite; }
+@keyframes gg-pulse { 50% { opacity: .35; } }
+
+#gg-panel .gg-result { display: flex; flex-direction: column; gap: 8px; }
+#gg-panel .gg-result[hidden] { display: none; }
+#gg-panel .gg-save { display: flex; flex-wrap: wrap; gap: 8px; }
+
+#gg-panel .gg-disabled { opacity: .4; cursor: default; }
+#gg-panel [role="button"]:focus-visible { outline: 2px solid var(--gg-accent); outline-offset: 1px; }
+
+@media (hover: hover) {
+    #gg-panel .gg-chip:hover, #gg-panel .gg-btn:hover, #gg-panel .gg-mini:hover, #gg-panel .gg-segitem:hover { border-color: var(--gg-accent) !important; }
+    #gg-panel .gg-disabled:hover { border-color: var(--gg-line) !important; }
+}
+@media (pointer: coarse) {
+    #gg-panel .gg-chip { min-height: 36px; }
+    #gg-panel .gg-mini { width: 36px; height: 36px; }
+}
+@media (max-width: 480px) {
+    #gg-panel .gg-chiprow { flex-direction: column; gap: 4px; }
+    #gg-panel .gg-group { width: auto; padding-top: 0; }
+    #gg-panel .gg-save .gg-btn { flex: 1 1 calc(50% - 4px); padding: 8px 8px; }
+    #gg-panel .gg-label .gg-hint { font-size: 11px; }
+    #gg-panel .gg-result .gg-hint { visibility: hidden; }
+}
+/* 좁거나 낮은 화면: 키워드를 묶음마다 한 줄로, 옆으로 밀어서 본다 */
+@media (max-width: 480px), (max-height: 520px) {
+    #gg-panel { gap: 10px; }
+    #gg-panel .gg-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 24px; -webkit-overflow-scrolling: touch;
+        mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+    #gg-panel .gg-chips::-webkit-scrollbar { display: none; }
+    #gg-panel .gg-chip { flex: none; white-space: nowrap; }
+    #gg-panel .gg-chiprow { margin-bottom: 6px; }
+    #gg-panel .gg-out { min-height: 160px; }
+}
+
+.gg-settings .gg-set-body { display: flex; flex-direction: column; gap: 6px; }
+.gg-settings textarea { font-size: 13px; resize: vertical; }
+#gg_card_btn { white-space: nowrap; }
