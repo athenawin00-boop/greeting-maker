@@ -618,6 +618,15 @@
 
     /* ---------- 진입점 ---------- */
     function addEntryPoints() {
+        if (!$('#gg_wand').length) {
+            $('#extensionsMenu').append(`
+<div id="gg_wand_container" class="extension_container">
+  <div id="gg_wand" class="list-group-item flex-container flexGap5 interactable" tabindex="0" role="button">
+    <div class="fa-solid fa-feather extensionsMenuExtensionButton"></div><span>그리팅 생성기</span>
+  </div>
+</div>`);
+            $('#gg_wand').on('click', openPanel);
+        }
         if (!$('#gg_card_btn').length) {
             const $btn = $('<div id="gg_card_btn" class="menu_button menu_button_icon margin0" title="그리팅 생성기"><i class="fa-solid fa-feather"></i><span>생성</span></div>');
             $('.open_alternate_greetings').first().after($btn);
