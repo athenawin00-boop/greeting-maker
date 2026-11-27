@@ -1,7 +1,7 @@
 /* Greeting Generator — 캐릭터 시트와 유저 시트를 읽어 그리팅(첫 메시지)을 만든다. */
 (() => {
     const MODULE = 'greeting_generator';
-    const VERSION = '0.1.8'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
+    const VERSION = '0.1.9'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
     const ctx = () => SillyTavern.getContext();
 
     const OLD_PROMPT_1 = [
@@ -128,7 +128,7 @@
 
     const DEFAULTS = {
         profileId: '',
-        maxTokens: 2000,
+        maxTokens: 4000,
         prompt: DEFAULT_PROMPT,
         ruleOff: RULE_NO_IMPERSONATION,
         ruleOn: RULE_IMPERSONATION_OK,
@@ -148,6 +148,8 @@
         if (!all[MODULE]) all[MODULE] = {};
         S = all[MODULE];
         for (const k of Object.keys(DEFAULTS)) if (S[k] === undefined) S[k] = DEFAULTS[k];
+        // 예전 기본값 2000은 '길게'에서 답이 중간에 끊겼다 → 손대지 않았으면 한 번만 4000으로 올린다
+        if (!S.maxMigrated) { if (Number(S.maxTokens) === 2000) S.maxTokens = 4000; S.maxMigrated = true; }
         if (OLD_KEYWORDS.includes(String(S.keywords).trim())) S.keywords = DEFAULT_KEYWORDS;
         if ([OLD_PROMPT_1, OLD_PROMPT_2].includes(String(S.prompt).trim())) S.prompt = DEFAULT_PROMPT;
         if (String(S.ruleOff).trim() === OLD_RULE_OFF) S.ruleOff = RULE_NO_IMPERSONATION;
@@ -288,7 +290,7 @@
         const sheet = await readSheets();
         const { systemPrompt, prompt } = buildPrompt(sheet, { keywords, instruction });
         state.lastPrompt = { systemPrompt, prompt };
-        const raw = await callModel(systemPrompt, prompt, Number(S.maxTokens) || 2000);
+        const raw = await callModel(systemPrompt, prompt, Number(S.maxTokens) || 4000);
         const text = cleanOutput(raw, sheet);
         if (!text) throw new Error('모델이 빈 답을 보냈습니다. 추론 모델이라면 설정에서 최대 토큰을 올려 보세요.');
         return text;
@@ -500,6 +502,10 @@
             setBusy(false);
             renderResult();
             q('resultbox')[0]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            // 문장이 끝나지 않은 채로 멈췄으면 출력 토큰 한도에 걸린 것일 가능성이 크다
+            if (!/[.!?…~"'”’」』*)\]。！？—]$/.test(text)) {
+                q('status').text(`끝이 잘린 것 같습니다. 설정의 최대 토큰(지금 ${Number(S.maxTokens) || 4000})을 올려 보세요.`);
+            }
         } catch (e) {
             if (run !== state.runId) return;
             console.error('[Greeting Generator]', e);
@@ -599,7 +605,7 @@
       <div class="menu_button menu_button_icon" id="gg_set_open"><i class="fa-solid fa-feather"></i><span>생성기 열기</span></div>
       <label for="gg_set_profile">연결 프로필 <small>(비우면 지금 연결된 메인 모델)</small></label>
       <select id="gg_set_profile" class="text_pole"></select>
-      <label for="gg_set_max">최대 토큰</label>
+      <label for="gg_set_max">최대 토큰 <small>(그리팅이 중간에 끊기면 올리기)</small></label>
       <input id="gg_set_max" type="number" class="text_pole" min="200" max="16000" step="100">
       <label for="gg_set_lang">출력 언어 <small>(비우면 카드 언어를 따름)</small></label>
       <input id="gg_set_lang" type="text" class="text_pole" placeholder="예: Korean">
@@ -642,7 +648,7 @@
 
         $('#gg_set_open').on('click', openPanel);
         $('#gg_set_profile').on('focus mousedown', fillProfiles).on('change', function () { S.profileId = String($(this).val()); save(); });
-        $('#gg_set_max').on('input', function () { S.maxTokens = Math.max(200, Number($(this).val()) || 2000); save(); });
+        $('#gg_set_max').on('input', function () { S.maxTokens = Math.max(200, Number($(this).val()) || 4000); save(); });
         $('#gg_set_lang').on('input', function () { S.language = String($(this).val()); save(); });
         $('#gg_set_imp').on('change', function () { S.allowImpersonation = this.checked; save(); if ($panel) renderOpts(); });
         $('#gg_set_existing').on('change', function () { S.useExisting = this.checked; save(); });
