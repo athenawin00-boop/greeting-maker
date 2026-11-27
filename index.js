@@ -490,6 +490,24 @@
         renderResult();
     }
 
+    // http(보안 연결 아님)로 접속하면 navigator.clipboard가 없다 → 결과 칸을 선택해서 복사한다
+    async function copyText(text) {
+        let ok = false;
+        try {
+            if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); ok = true; }
+        } catch { /* 아래 방식으로 다시 시도 */ }
+        if (!ok) {
+            const el = q('out')[0];
+            el.focus();
+            el.select();
+            el.setSelectionRange(0, el.value.length);
+            try { ok = document.execCommand('copy'); } catch { ok = false; }
+            if (ok) { el.setSelectionRange(0, 0); el.blur(); }
+        }
+        if (ok) toastr.info('복사했습니다.', '그리팅 생성기');
+        else toastr.warning('자동 복사가 막혀 있습니다. 결과를 전체 선택해 두었으니 직접 복사해 주세요.', '그리팅 생성기');
+    }
+
     function buildPanel() {
         $panel = $(panelHtml());
         const act = (sel, fn) => {
@@ -520,7 +538,7 @@
         act('[data-gg="alt"]', () => withText(saveAsAlternate));
         act('[data-gg="first"]', () => withText(saveAsFirst));
         act('[data-gg="chat"]', () => withText(addToChat));
-        act('[data-gg="copy"]', () => withText(async (t) => { await navigator.clipboard.writeText(t); toastr.info('복사했습니다.', '그리팅 생성기'); }));
+        act('[data-gg="copy"]', () => withText(copyText));
         $panel.on('input', '[data-gg="instruction"]', function () { state.instruction = String($(this).val()); });
         $panel.on('input', '[data-gg="out"]', function () { if (state.index >= 0) state.results[state.index] = String($(this).val()); });
         // 팝업이 Enter로 닫히지 않게 한다
