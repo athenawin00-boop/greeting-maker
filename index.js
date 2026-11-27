@@ -294,7 +294,8 @@
     }
 
     /* ---------- 저장 ---------- */
-    async function mergeCharacter(sheet, patch) {
+    // 저장한 뒤 서버에서 다시 읽어 와 정말 들어갔는지 확인한다
+    async function mergeCharacter(sheet, patch, verify) {
         const c = ctx();
         const res = await fetch('/api/characters/merge-attributes', {
             method: 'POST',
@@ -304,13 +305,44 @@
         if (!res.ok) throw new Error(`저장 실패 (${res.status})`);
         await c.getOneCharacter(sheet.avatar);
         const idx = ctx().characters.findIndex((x) => x.avatar === sheet.avatar);
-        try { await c.eventSource.emit(c.eventTypes.CHARACTER_EDITED, { detail: { id: idx, character: ctx().characters[idx] } }); } catch { /* 무시 */ }
+        const ch = ctx().characters[idx];
+        if (!ch || !verify(ch)) throw new Error('저장 요청은 보냈지만 카드에서 확인되지 않습니다. 새로고침 후 다시 시도해 주세요.');
+        try { await c.eventSource.emit(c.eventTypes.CHARACTER_EDITED, { detail: { id: idx, character: ch } }); } catch { /* 무시 */ }
+    }
+
+    // 지금 채팅이 첫 메시지뿐일 때만 그 메시지의 스와이프로 넣을 수 있다
+    function canSwipeIntoChat() {
+        const c = ctx();
+        return !c.groupId && c.characterId !== undefined && c.chat.length === 1 && !c.chat[0].is_user && !c.chat[0].is_system;
+    }
+
+    async function pushSwipe(text) {
+        const c = ctx();
+        const m = c.chat[0];
+        const out = c.substituteParams(text);
+        const info = () => ({ send_date: m.send_date, gen_started: void 0, gen_finished: void 0, extra: {} });
+        if (!Array.isArray(m.swipes) || !m.swipes.length) { m.swipes = [m.mes]; m.swipe_id = 0; m.swipe_info = [info()]; }
+        if (!Array.isArray(m.swipe_info)) m.swipe_info = m.swipes.map(info);
+        let at = m.swipes.indexOf(out);
+        if (at < 0) { m.swipes.push(out); m.swipe_info.push(info()); at = m.swipes.length - 1; }
+        m.swipe_id = at;
+        m.mes = out;
+        await c.saveChat();
+        await c.reloadCurrentChat();
+    }
+
+    // 카드에 저장한 뒤, 열려 있는 채팅에도 보이게 한다. 반영 여부를 문구로 돌려준다.
+    async function reflectInChat(text) {
+        if (!canSwipeIntoChat()) return ' 지금 열린 채팅은 이미 대화가 진행돼 그대로 두었습니다. 새 채팅부터 나옵니다.';
+        try { await pushSwipe(text); return ' 지금 채팅의 첫 메시지에도 넣었습니다.'; } catch (e) { console.error('[Greeting Generator]', e); return ' 지금 채팅에는 넣지 못했습니다. 새 채팅부터 나옵니다.'; }
     }
 
     async function saveAsAlternate(text) {
         const sheet = await readSheets();
-        await mergeCharacter(sheet, { data: { alternate_greetings: [...sheet.rawAlts, text] } });
-        toastr.success(`추가 그리팅 ${sheet.rawAlts.length + 1}번으로 저장했습니다. 새 채팅에서 스와이프로 고를 수 있습니다.`, '그리팅 생성기');
+        await mergeCharacter(sheet, { data: { alternate_greetings: [...sheet.rawAlts, text] } },
+            (ch) => Array.isArray(ch.data?.alternate_greetings) && ch.data.alternate_greetings.includes(text));
+        const note = await reflectInChat(text);
+        toastr.success(`카드의 추가 그리팅 ${sheet.rawAlts.length + 1}번으로 저장했습니다.${note}`, '그리팅 생성기', { timeOut: 7000 });
     }
 
     async function saveAsFirst(text) {
@@ -323,30 +355,17 @@
         }
         const patch = { first_mes: text, data: { first_mes: text } };
         if (old) patch.data.alternate_greetings = [...sheet.rawAlts, sheet.rawFirstMes];
-        await mergeCharacter(sheet, patch);
+        await mergeCharacter(sheet, patch, (ch) => ch.first_mes === text);
         if (ctx().characterId !== undefined && Number(ctx().characterId) === sheet.chid) $('#firstmessage_textarea').val(text);
-        toastr.success(old ? '첫 메시지를 바꾸고, 기존 것은 추가 그리팅으로 옮겼습니다.' : '첫 메시지로 저장했습니다.', '그리팅 생성기');
-    }
-
-    function canSwipeIntoChat() {
-        const c = ctx();
-        return !c.groupId && c.characterId !== undefined && c.chat.length === 1 && !c.chat[0].is_user && !c.chat[0].is_system;
+        const note = await reflectInChat(text);
+        toastr.success(`${old ? '카드의 첫 메시지를 바꾸고, 기존 것은 추가 그리팅으로 옮겼습니다.' : '카드의 첫 메시지로 저장했습니다.'}${note}`, '그리팅 생성기', { timeOut: 7000 });
     }
 
     async function addToChat(text) {
-        const c = ctx();
         if (!canSwipeIntoChat()) throw new Error('첫 메시지만 있는 채팅에서만 쓸 수 있습니다.');
-        const m = c.chat[0];
-        const out = c.substituteParams(text);
-        if (!Array.isArray(m.swipes) || !m.swipes.length) { m.swipes = [m.mes]; m.swipe_id = 0; m.swipe_info = [{ send_date: m.send_date, extra: {} }]; }
-        if (!Array.isArray(m.swipe_info)) m.swipe_info = m.swipes.map(() => ({ send_date: m.send_date, extra: {} }));
-        m.swipes.push(out);
-        m.swipe_info.push({ send_date: m.send_date, extra: {} });
-        m.swipe_id = m.swipes.length - 1;
-        m.mes = out;
-        await c.saveChat();
-        await c.reloadCurrentChat();
-        toastr.success('지금 채팅의 첫 메시지에 스와이프로 넣었습니다.', '그리팅 생성기');
+        await pushSwipe(text);
+        const m = ctx().chat[0];
+        toastr.success(`지금 채팅의 첫 메시지에 스와이프 ${m.swipe_id + 1}/${m.swipes.length}번으로 넣었습니다. 카드에는 저장하지 않았습니다.`, '그리팅 생성기', { timeOut: 7000 });
     }
 
     /* ---------- 패널 ---------- */
