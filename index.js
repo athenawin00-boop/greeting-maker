@@ -33,10 +33,17 @@
         '- 단, 유저 시트의 성격과 말투에 맞게 쓰고, {{user}}의 큰 결정을 대신 내리지는 않는다.',
     ].join('\n');
 
-    const DEFAULT_KEYWORDS = [
+    const OLD_DEFAULT_KEYWORDS = [
         '장르: 일상, 로맨스, 코미디, 미스터리, 스릴러, 호러, 판타지, 액션, 앵스트, 힐링, SF, 시대극',
         '상황: 첫 만남, 재회, 우연한 마주침, 다툰 뒤, 비 오는 밤, 이른 아침, 위기 상황, 비밀 발각, 동거, 여행',
         '분위기: 달달, 긴장감, 혐관, 짝사랑, 느긋함, 쓸쓸함',
+    ].join('\n');
+
+    // 어느 캐릭터에나 쓸 수 있게: 장르(이야기의 종류) / 분위기(감정의 온도) / 상황(장면의 뼈대)
+    const DEFAULT_KEYWORDS = [
+        '장르: 일상, 로맨스, 코미디, 드라마, 판타지, SF, 미스터리, 스릴러, 호러, 액션, 모험, 시대극',
+        '분위기: 밝은, 잔잔한, 따뜻한, 설레는, 유쾌한, 진지한, 긴장된, 어두운, 쓸쓸한, 애틋한',
+        '상황: 첫 만남, 재회, 평범한 하루, 우연한 마주침, 약속된 만남, 함께 있는 시간, 사건 직후, 위기, 갈등, 화해, 부탁, 고백, 이별',
     ].join('\n');
 
     const LENGTHS = {
@@ -67,6 +74,8 @@
         if (!all[MODULE]) all[MODULE] = {};
         S = all[MODULE];
         for (const k of Object.keys(DEFAULTS)) if (S[k] === undefined) S[k] = DEFAULTS[k];
+        // 손대지 않은 예전 기본 키워드는 새 기본값으로 바꾼다
+        if (String(S.keywords).trim() === OLD_DEFAULT_KEYWORDS) S.keywords = DEFAULT_KEYWORDS;
     }
     const save = () => ctx().saveSettingsDebounced();
 
@@ -137,7 +146,19 @@
         }
 
         const req = [];
-        if (keywords.length) req.push(`키워드: ${keywords.join(', ')}\n이 키워드의 장르와 분위기가 살아나는 상황을 캐릭터에 맞게 고른다.`);
+        if (keywords.length) {
+            const groups = parseKeywords();
+            const left = new Set(keywords);
+            const lines = [];
+            for (const g of groups) {
+                const hit = g.items.filter((k) => left.has(k));
+                if (!hit.length) continue;
+                hit.forEach((k) => left.delete(k));
+                lines.push(`${g.name || '키워드'}: ${hit.join(', ')}`);
+            }
+            if (left.size) lines.push(`키워드: ${[...left].join(', ')}`);
+            req.push(`${lines.join('\n')}\n고른 항목은 지키고, 고르지 않은 부분은 이 캐릭터와 유저의 설정에 맞게 직접 정한다. 키워드를 글에 그대로 적지 말고 장면으로 풀어낸다.`);
+        }
         if (instruction) req.push(`사용자 지시:\n${instruction}\n이 지시를 가장 우선해서 따른다.`);
         if (!req.length) req.push('따로 지정된 상황이 없다. 두 시트를 보고 이 캐릭터와 유저의 관계가 가장 잘 살아나는 시작 상황을 직접 고른다.');
         p.push(`<요청>\n${req.join('\n\n')}\n</요청>`);
