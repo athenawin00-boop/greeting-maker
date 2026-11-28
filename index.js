@@ -1,7 +1,7 @@
 /* Greeting Generator — 캐릭터 시트와 유저 시트를 읽어 그리팅(첫 메시지)을 만든다. */
 (() => {
     const MODULE = 'greeting_generator';
-    const VERSION = '0.1.10'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
+    const VERSION = '0.2.0'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
     const ctx = () => SillyTavern.getContext();
 
     const OLD_PROMPT_1 = [
@@ -86,6 +86,14 @@
     // 기본 키워드 버튼(한국어)을 모델에 보낼 때 쓰는 영어 문구. 직접 추가한 키워드는 "표시=english"로 지정한다.
     const KEYWORD_EN = {
         '장르': 'Genre', '분위기': 'Mood', '상황': 'Situation', '관계': 'Relationship',
+        '시점': 'Perspective', '시제': 'Tense', '표기': 'Notation', '문체': 'Prose style',
+        '1인칭': "first person, narrated by the character", '2인칭': 'second person, addressing the user as "you"', '3인칭': 'third person',
+        '현재형': 'present tense', '과거형': 'past tense',
+        '소설식': 'novel format: narration as plain prose, dialogue in quotation marks',
+        '별표 지문': 'chat roleplay format: actions and narration in *asterisks*, dialogue in quotation marks',
+        '간결한': 'concise, short sentences', '묘사가 풍부한': 'richly descriptive', '대사 위주': 'dialogue-driven',
+        '감각적인': 'sensory and vivid', '건조한': 'dry and restrained', '서정적인': 'lyrical', '유머러스한': 'humorous, light touch',
+        '웹소설풍': 'Korean web novel style (fast, punchy, short paragraphs)', '라이트노벨풍': 'light novel style', '하드보일드': 'hard-boiled',
         '플러프': 'fluff (sweet, cozy, low-stakes)', '로맨틱 코미디': 'romantic comedy', '크랙': 'crack (absurd, over-the-top comedy)',
         '앵스트': 'angst (emotional pain and turmoil)', '허트/컴포트': 'hurt/comfort (one is hurt or struggling and the other cares for them)',
         '웜프': 'whump (the character is put through heavy suffering)', '비터스위트': 'bittersweet', '다크': 'dark (heavy, grim subject matter)',
@@ -130,6 +138,14 @@
         '관계: 초면, 얼굴만 아는 사이, 아는 사이, 가까운 사이, 오랜만에 만남, 불편한 사이',
     ].join('\n');
 
+    // 문체 버튼. 묶음 이름 끝의 *는 '하나만 고르기'
+    const DEFAULT_STYLES = [
+        '시점*: 1인칭, 2인칭, 3인칭',
+        '시제*: 현재형, 과거형',
+        '표기*: 소설식, 별표 지문',
+        '문체: 간결한, 묘사가 풍부한, 대사 위주, 감각적인, 건조한, 서정적인, 유머러스한, 웹소설풍, 라이트노벨풍, 하드보일드',
+    ].join('\n');
+
     const LENGTHS = {
         short: { label: '짧게', text: 'short, about 1 to 2 paragraphs.' },
         medium: { label: '보통', text: 'about 3 to 4 paragraphs.' },
@@ -146,6 +162,10 @@
         language: '',
         allowImpersonation: false,
         length: 'medium',
+        styles: DEFAULT_STYLES,
+        styleSel: [],
+        styleText: '',
+        styleOpen: false,
         useExisting: true,
         userMacro: true,
     };
@@ -174,7 +194,7 @@
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
     // "묶음: 키워드, 표시=english prompt" → [{ name, en, items: [{ label, en }] }]
-    function parseKeywords() {
+    function parseKeywords(src = S.keywords) {
         const groups = [];
         const split = (raw) => {
             const i = raw.indexOf('=');
@@ -182,13 +202,14 @@
             const en = i < 0 ? '' : raw.slice(i + 1).trim();
             return { label, en: en || KEYWORD_EN[label] || label };
         };
-        for (const line of String(S.keywords || '').split('\n')) {
+        for (const line of String(src || '').split('\n')) {
             const t = line.trim();
             if (!t) continue;
             const m = t.match(/^([^:：,，]{1,40})[:：](.*)$/);
-            const head = m ? split(m[1]) : { label: '', en: 'Keywords' };
+            const single = !!m && /\*\s*(=|$)/.test(m[1].trim());
+            const head = m ? split(m[1].replace(/\*(\s*=|\s*$)/, '$1')) : { label: '', en: 'Keywords' };
             const items = (m ? m[2] : t).split(/[,，]/).map(split).filter((x) => x.label);
-            if (items.length) groups.push({ name: head.label, en: head.en, items });
+            if (items.length) groups.push({ name: head.label, en: head.en, items, single });
         }
         return groups;
     }
@@ -260,6 +281,15 @@
         if (instruction) req.push(`Instruction from the user:\n${instruction}\nThis instruction takes priority over everything else in the request.`);
         if (!req.length) req.push('No situation was specified. Read both sheets and choose the opening situation that best brings out this character and their dynamic with the user.');
         p.push(`<request>\n${req.join('\n\n')}\n</request>`);
+
+        const style = [];
+        const picked = new Set(S.styleSel || []);
+        for (const g of parseKeywords(S.styles)) {
+            const hit = g.items.filter((k) => picked.has(k.label));
+            if (hit.length) style.push(`${g.en}: ${hit.map((k) => k.en).join('; ')}`);
+        }
+        if (String(S.styleText || '').trim()) style.push(`Style notes from the user:\n${String(S.styleText).trim()}`);
+        if (style.length) p.push(`<style>\n${style.join('\n')}\n</style>\nWrite in the style above. Where it differs from the existing greetings or example dialogue, the style above wins. Anything it does not specify still follows them.`);
 
         const fmt = [`Length: ${LENGTHS[S.length]?.text || LENGTHS.medium.text}`];
         fmt.push(S.language.trim()
@@ -416,6 +446,18 @@
     <textarea class="gg-input text_pole" data-gg="instruction" rows="3" placeholder="예: 비 오는 날 우산 없이 서 있는 장면으로. 캐릭터가 먼저 말을 건다."></textarea>
   </div>
 
+  <div class="gg-sec">
+    <div class="gg-label gg-fold" role="button" tabindex="0" data-gg="styletoggle" aria-expanded="false">
+      <i class="fa-solid fa-chevron-right gg-chev"></i><span>문체</span>
+      <span class="gg-hint" data-gg="stylesum"></span>
+      <div class="gg-mini" role="button" tabindex="0" data-gg="styleclear" title="문체 선택 지우기"><i class="fa-solid fa-xmark"></i></div>
+    </div>
+    <div data-gg="stylebody" hidden>
+      <div data-gg="stylechips"></div>
+      <textarea class="gg-input text_pole" data-gg="styletext" rows="2" placeholder="문체 직접 입력. 예: 짧은 문장으로 담담하게, 비유는 아껴서"></textarea>
+    </div>
+  </div>
+
   <div class="gg-sec gg-opts">
     <div class="gg-seg" data-gg="length"></div>
     <div class="gg-toggle" role="button" tabindex="0" data-gg="imp" title="켜면 유저의 대사와 행동도 쓸 수 있습니다. 꺼도 직접 지시한 내용은 따릅니다.">
@@ -456,6 +498,25 @@
   <div class="gg-chips">${g.items.map((k) => `<div class="gg-chip${state.selected.has(k.label) ? ' gg-sel' : ''}" role="button" tabindex="0" aria-pressed="${state.selected.has(k.label)}" data-k="${esc(k.label)}">${esc(k.label)}</div>`).join('')}</div>
 </div>`).join('');
         q('chips').html(html || '<div class="gg-hint">설정에서 키워드를 추가할 수 있습니다.</div>');
+    }
+
+    function renderStyle() {
+        const groups = parseKeywords(S.styles);
+        const valid = new Set(groups.flatMap((g) => g.items.map((k) => k.label)));
+        const sel = (S.styleSel || []).filter((k) => valid.has(k));
+        const has = (k) => sel.includes(k);
+        q('stylechips').html(groups.map((g) => `
+<div class="gg-chiprow">${g.name ? `<span class="gg-group">${esc(g.name)}</span>` : ''}
+  <div class="gg-chips">${g.items.map((k) => `<div class="gg-chip gg-style${has(k.label) ? ' gg-sel' : ''}" role="button" tabindex="0" aria-pressed="${has(k.label)}" data-k="${esc(k.label)}">${esc(k.label)}</div>`).join('')}</div>
+</div>`).join(''));
+        const custom = String(S.styleText || '').trim();
+        const parts = [...sel];
+        if (custom) parts.push('직접 입력');
+        q('stylesum').text(parts.length ? parts.join(', ') : '비우면 카드의 기존 문체를 따릅니다');
+        q('stylesum').toggleClass('gg-on', parts.length > 0);
+        q('styleclear').toggle(parts.length > 0);
+        q('stylebody').prop('hidden', !S.styleOpen);
+        q('styletoggle').attr('aria-expanded', String(!!S.styleOpen)).toggleClass('gg-open', !!S.styleOpen);
     }
 
     function renderOpts() {
@@ -566,9 +627,34 @@
         };
         act('.gg-chip', function () {
             const k = String($(this).data('k'));
+            if ($(this).hasClass('gg-style')) {
+                const sel = new Set(S.styleSel || []);
+                if (sel.has(k)) sel.delete(k);
+                else {
+                    // '하나만 고르기' 묶음이면 같은 묶음의 다른 선택을 푼다
+                    const g = parseKeywords(S.styles).find((x) => x.items.some((i) => i.label === k));
+                    if (g?.single) g.items.forEach((i) => sel.delete(i.label));
+                    sel.add(k);
+                }
+                S.styleSel = [...sel];
+                save();
+                renderStyle();
+                return;
+            }
             if (state.selected.has(k)) state.selected.delete(k); else state.selected.add(k);
             renderChips();
         });
+        act('[data-gg="styleclear"]', (e) => {
+            e.stopPropagation();
+            S.styleSel = []; S.styleText = ''; save();
+            q('styletext').val('');
+            renderStyle();
+        });
+        act('[data-gg="styletoggle"]', (e) => {
+            if ($(e.target).closest('[data-gg="styleclear"]').length) return;
+            S.styleOpen = !S.styleOpen; save(); renderStyle();
+        });
+        $panel.on('input', '[data-gg="styletext"]', function () { S.styleText = String($(this).val()); save(); renderStyle(); });
         act('[data-gg="random"]', () => {
             const groups = parseKeywords();
             state.selected.clear();
@@ -599,6 +685,8 @@
         if (avatar !== lastAvatar) { state.results = []; state.index = -1; lastAvatar = avatar; }
         renderChips();
         renderOpts();
+        q('styletext').val(S.styleText || '');
+        renderStyle();
         q('instruction').val(state.instruction);
         setBusy(state.busy);
         renderResult();
@@ -628,6 +716,8 @@
       <label class="checkbox_label" for="gg_set_macro"><input id="gg_set_macro" type="checkbox"><span>유저 이름을 {{user}}로 적게 하기</span></label>
       <label for="gg_set_keywords">키워드 버튼 <small>(한 줄에 "묶음: 키워드, 키워드". 새로 넣는 키워드는 "표시=english"로 모델에 보낼 영어 문구를 정할 수 있음)</small></label>
       <textarea id="gg_set_keywords" class="text_pole" rows="4"></textarea>
+      <label for="gg_set_styles">문체 버튼 <small>(형식은 위와 같음. 묶음 이름 끝에 *를 붙이면 그 묶음에서 하나만 고를 수 있음)</small></label>
+      <textarea id="gg_set_styles" class="text_pole" rows="4"></textarea>
       <label for="gg_set_prompt">기본 프롬프트</label>
       <textarea id="gg_set_prompt" class="text_pole" rows="10"></textarea>
       <label for="gg_set_ruleoff">사칭 금지일 때 붙는 규칙</label>
@@ -648,6 +738,7 @@
         };
         const fillTexts = () => {
             $('#gg_set_keywords').val(S.keywords);
+            $('#gg_set_styles').val(S.styles);
             $('#gg_set_prompt').val(S.prompt);
             $('#gg_set_ruleoff').val(S.ruleOff);
             $('#gg_set_ruleon').val(S.ruleOn);
@@ -668,11 +759,12 @@
         $('#gg_set_existing').on('change', function () { S.useExisting = this.checked; save(); });
         $('#gg_set_macro').on('change', function () { S.userMacro = this.checked; save(); });
         $('#gg_set_keywords').on('input', function () { S.keywords = String($(this).val()); save(); });
+        $('#gg_set_styles').on('input', function () { S.styles = String($(this).val()); save(); });
         $('#gg_set_prompt').on('input', function () { S.prompt = String($(this).val()); save(); });
         $('#gg_set_ruleoff').on('input', function () { S.ruleOff = String($(this).val()); save(); });
         $('#gg_set_ruleon').on('input', function () { S.ruleOn = String($(this).val()); save(); });
         $('#gg_set_reset').on('click', () => {
-            S.prompt = DEFAULT_PROMPT; S.ruleOff = RULE_NO_IMPERSONATION; S.ruleOn = RULE_IMPERSONATION_OK; S.keywords = DEFAULT_KEYWORDS;
+            S.prompt = DEFAULT_PROMPT; S.ruleOff = RULE_NO_IMPERSONATION; S.ruleOn = RULE_IMPERSONATION_OK; S.keywords = DEFAULT_KEYWORDS; S.styles = DEFAULT_STYLES;
             save(); fillTexts();
             toastr.info('기본값으로 되돌렸습니다.', '그리팅 생성기');
         });
