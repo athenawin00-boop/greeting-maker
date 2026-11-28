@@ -1,7 +1,7 @@
 /* Greeting Generator — 캐릭터 시트와 유저 시트를 읽어 그리팅(첫 메시지)을 만든다. */
 (() => {
     const MODULE = 'greeting_generator';
-    const VERSION = '0.1.9'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
+    const VERSION = '0.1.10'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
     const ctx = () => SillyTavern.getContext();
 
     const OLD_PROMPT_1 = [
@@ -86,6 +86,10 @@
     // 기본 키워드 버튼(한국어)을 모델에 보낼 때 쓰는 영어 문구. 직접 추가한 키워드는 "표시=english"로 지정한다.
     const KEYWORD_EN = {
         '장르': 'Genre', '분위기': 'Mood', '상황': 'Situation', '관계': 'Relationship',
+        '플러프': 'fluff (sweet, cozy, low-stakes)', '로맨틱 코미디': 'romantic comedy', '크랙': 'crack (absurd, over-the-top comedy)',
+        '앵스트': 'angst (emotional pain and turmoil)', '허트/컴포트': 'hurt/comfort (one is hurt or struggling and the other cares for them)',
+        '웜프': 'whump (the character is put through heavy suffering)', '비터스위트': 'bittersweet', '다크': 'dark (heavy, grim subject matter)',
+        '데드 도브': 'dead dove: do not eat (dark themes played straight, not softened or redeemed)', '액션/모험': 'action/adventure',
         '일상': 'slice of life', '로맨스': 'romance', '코미디': 'comedy', '드라마': 'drama', '판타지': 'fantasy', 'SF': 'science fiction',
         '미스터리': 'mystery', '스릴러': 'thriller', '호러': 'horror', '액션': 'action', '모험': 'adventure', '시대극': 'period piece',
         '밝은': 'bright', '잔잔한': 'calm and quiet', '따뜻한': 'warm', '설레는': 'fluttering anticipation', '유쾌한': 'playful',
@@ -110,11 +114,17 @@
             '분위기: 밝은, 잔잔한, 따뜻한, 설레는, 유쾌한, 진지한, 긴장된, 어두운, 쓸쓸한, 애틋한',
             '상황: 첫 만남, 재회, 평범한 하루, 우연한 마주침, 약속된 만남, 함께 있는 시간, 사건 직후, 위기, 갈등, 화해, 부탁, 고백, 이별',
         ].join('\n'),
+        [
+            '장르: 일상, 로맨스, 코미디, 드라마, 판타지, SF, 미스터리, 스릴러, 호러, 액션, 모험, 시대극',
+            '분위기: 밝은, 잔잔한, 따뜻한, 설레는, 유쾌한, 진지한, 긴장된, 어두운, 쓸쓸한, 애틋한',
+            '상황: 평범한 하루, 우연한 마주침, 뜻밖의 방문, 도움 요청, 의뢰·거래, 일하는 중, 낯선 곳, 한 공간에 단둘, 사건 직후, 위기, 대치, 오해, 비밀 목격',
+            '관계: 초면, 얼굴만 아는 사이, 아는 사이, 가까운 사이, 오랜만에 만남, 불편한 사이',
+        ].join('\n'),
     ];
 
-    // 장르(이야기의 종류) / 분위기(감정의 온도) / 상황(장면의 뼈대, 관계를 가정하지 않음) / 관계(둘이 얼마나 아는지)
+    // 장르(아오삼식 톤 태그) / 분위기(감정의 온도) / 상황(장면의 뼈대, 관계를 가정하지 않음) / 관계(둘이 얼마나 아는지)
     const DEFAULT_KEYWORDS = [
-        '장르: 일상, 로맨스, 코미디, 드라마, 판타지, SF, 미스터리, 스릴러, 호러, 액션, 모험, 시대극',
+        '장르: 플러프, 로맨스, 로맨틱 코미디, 일상, 크랙, 앵스트, 허트/컴포트, 웜프, 비터스위트, 다크, 데드 도브, 호러, 미스터리, 액션/모험',
         '분위기: 밝은, 잔잔한, 따뜻한, 설레는, 유쾌한, 진지한, 긴장된, 어두운, 쓸쓸한, 애틋한',
         '상황: 평범한 하루, 우연한 마주침, 뜻밖의 방문, 도움 요청, 의뢰·거래, 일하는 중, 낯선 곳, 한 공간에 단둘, 사건 직후, 위기, 대치, 오해, 비밀 목격',
         '관계: 초면, 얼굴만 아는 사이, 아는 사이, 가까운 사이, 오랜만에 만남, 불편한 사이',
@@ -151,6 +161,10 @@
         // 예전 기본값 2000은 '길게'에서 답이 중간에 끊겼다 → 손대지 않았으면 한 번만 4000으로 올린다
         if (!S.maxMigrated) { if (Number(S.maxTokens) === 2000) S.maxTokens = 4000; S.maxMigrated = true; }
         if (OLD_KEYWORDS.includes(String(S.keywords).trim())) S.keywords = DEFAULT_KEYWORDS;
+        // 다른 줄을 고쳐 쓴 경우에도, 손대지 않은 예전 장르 줄만 새 장르 줄로 바꾼다
+        const oldGenre = new Set(OLD_KEYWORDS.map((k) => k.split('\n')[0]));
+        const newGenre = DEFAULT_KEYWORDS.split('\n')[0];
+        S.keywords = String(S.keywords).split('\n').map((l) => (oldGenre.has(l.trim()) ? newGenre : l)).join('\n');
         if ([OLD_PROMPT_1, OLD_PROMPT_2].includes(String(S.prompt).trim())) S.prompt = DEFAULT_PROMPT;
         if (String(S.ruleOff).trim() === OLD_RULE_OFF) S.ruleOff = RULE_NO_IMPERSONATION;
         if (String(S.ruleOn).trim() === OLD_RULE_ON) S.ruleOn = RULE_IMPERSONATION_OK;
