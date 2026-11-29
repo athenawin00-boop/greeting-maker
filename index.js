@@ -1,7 +1,7 @@
 /* Greeting Generator — 캐릭터 시트와 유저 시트를 읽어 그리팅(첫 메시지)을 만든다. */
 (() => {
     const MODULE = 'greeting_generator';
-    const VERSION = '0.2.0'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
+    const VERSION = '0.2.1'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
     const ctx = () => SillyTavern.getContext();
 
     const OLD_PROMPT_1 = [
@@ -168,10 +168,11 @@
         styleOpen: false,
         useExisting: true,
         userMacro: true,
+        translate: true,
     };
 
     let S;
-    const state = { selected: new Set(), instruction: '', results: [], index: -1, busy: false, runId: 0, lastPrompt: null };
+    const state = { selected: new Set(), instruction: '', results: [], trans: [], index: -1, busy: false, runId: 0, lastPrompt: null };
 
     function loadSettings() {
         const all = ctx().extensionSettings;
@@ -316,6 +317,42 @@
             return typeof res === 'string' ? res : (res?.content ?? '');
         }
         return await c.generateRaw({ systemPrompt: sys, prompt, responseLength: max, trimNames: false });
+    }
+
+    // 읽기용 한글 번역. 화면에만 보여 주고 저장·복사·채팅에는 원문만 쓴다.
+    const TRANSLATE_PROMPT = [
+        'You are a literary translator. Translate the roleplay greeting the user sends into natural Korean, for a reader who wants to check what it says.',
+        '- Preserve the meaning, tone, paragraph breaks, and formatting marks (*asterisks*, quotation marks).',
+        '- Keep placeholders such as {{user}} and {{char}} exactly as they are.',
+        '- Do not add, omit, soften, or comment on anything.',
+        '- Output only the Korean translation.',
+    ].join('\n');
+
+    // 이미 한글로 쓰인 글은 번역할 필요가 없다
+    function isKorean(text) {
+        const letters = String(text).match(/[A-Za-z\uAC00-\uD7A3]/g) || [];
+        if (!letters.length) return true;
+        const ko = letters.filter((c) => c >= '\uAC00').length;
+        return ko / letters.length > 0.4;
+    }
+
+    async function translateAt(i, force = false) {
+        const src = String(state.results[i] ?? '').trim();
+        if (!src) return;
+        if (!force && isKorean(src)) { state.trans[i] = { status: 'skip', text: '', src }; renderTrans(); return; }
+        const job = { status: 'busy', text: '', src };
+        state.trans[i] = job;
+        renderTrans();
+        try {
+            const raw = await callModel(TRANSLATE_PROMPT, src, Number(S.maxTokens) || 4000);
+            let t = String(raw ?? '').replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '').replace(/^[\s\S]*<\/(think|thinking|reasoning)>/i, '').trim();
+            if (!t) throw new Error('빈 답');
+            job.status = 'done'; job.text = t;
+        } catch (e) {
+            console.error('[Greeting Generator] 번역 실패', e);
+            job.status = 'error';
+        }
+        if (state.trans[i] === job) renderTrans();
     }
 
     function cleanOutput(text, sheet) {
@@ -463,6 +500,9 @@
     <div class="gg-toggle" role="button" tabindex="0" data-gg="imp" title="켜면 유저의 대사와 행동도 쓸 수 있습니다. 꺼도 직접 지시한 내용은 따릅니다.">
       <span class="gg-switch"></span><span>유저 사칭 허용</span>
     </div>
+    <div class="gg-toggle" role="button" tabindex="0" data-gg="tr" title="결과가 한국어가 아니면 읽기용 한글 번역을 같이 보여 줍니다. 생성할 때마다 모델을 한 번 더 부릅니다.">
+      <span class="gg-switch"></span><span>한글 번역 보기</span>
+    </div>
   </div>
 
   <div class="gg-actions">
@@ -479,6 +519,12 @@
       </div>
     </div>
     <textarea class="gg-input gg-out text_pole" data-gg="out" rows="12"></textarea>
+    <div class="gg-trans" data-gg="transbox" hidden>
+      <div class="gg-label">한글 번역 <span class="gg-hint">읽기용입니다. 저장·복사·채팅에는 위의 원문만 들어갑니다</span>
+        <div class="gg-mini" role="button" tabindex="0" data-gg="retrans" title="다시 번역"><i class="fa-solid fa-rotate"></i></div>
+      </div>
+      <div class="gg-transtext" data-gg="transtext"></div>
+    </div>
     <div class="gg-save">
       <div class="gg-btn" role="button" tabindex="0" data-gg="alt"><i class="fa-solid fa-plus"></i><span>추가 그리팅으로 저장</span></div>
       <div class="gg-btn" role="button" tabindex="0" data-gg="first"><i class="fa-solid fa-pen-nib"></i><span>첫 메시지로</span></div>
@@ -522,6 +568,7 @@
     function renderOpts() {
         q('length').html(Object.entries(LENGTHS).map(([k, v]) => `<div class="gg-segitem${S.length === k ? ' gg-sel' : ''}" role="button" tabindex="0" data-len="${k}">${v.label}</div>`).join(''));
         q('imp').toggleClass('gg-on', !!S.allowImpersonation).attr('aria-pressed', String(!!S.allowImpersonation));
+        q('tr').toggleClass('gg-on', !!S.translate).attr('aria-pressed', String(!!S.translate));
     }
 
     async function renderSheets() {
@@ -547,6 +594,22 @@
         q('prev').toggleClass('gg-disabled', state.index <= 0);
         q('next').toggleClass('gg-disabled', state.index >= state.results.length - 1);
         q('chat').toggleClass('gg-disabled', !canSwipeIntoChat());
+        renderTrans();
+    }
+
+    function renderTrans() {
+        if (!$panel) return;
+        const i = state.index;
+        const tr = state.trans[i];
+        const show = !!S.translate && i >= 0 && !!tr && tr.status !== 'skip';
+        q('transbox').prop('hidden', !show);
+        if (!show) return;
+        const cur = String(state.results[i] ?? '').trim();
+        const $t = q('transtext').removeClass('gg-dim');
+        if (tr.status === 'busy') $t.addClass('gg-dim').text('번역하는 중…');
+        else if (tr.status === 'error') $t.addClass('gg-dim').text('번역하지 못했습니다. 오른쪽 버튼으로 다시 시도할 수 있습니다.');
+        else $t.text(tr.text + (tr.src !== cur ? '\n\n(원문을 고친 뒤의 번역이 아닙니다. 오른쪽 버튼으로 다시 번역할 수 있습니다.)' : ''));
+        q('retrans').toggleClass('gg-disabled', tr.status === 'busy');
     }
 
     function setBusy(b) {
@@ -577,6 +640,7 @@
             setBusy(false);
             renderResult();
             q('resultbox')[0]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            if (S.translate) translateAt(state.index);
             // 문장이 끝나지 않은 채로 멈췄으면 출력 토큰 한도에 걸린 것일 가능성이 크다
             if (!/[.!?…~"'”’」』*)\]。！？—]$/.test(text)) {
                 q('status').text(`끝이 잘린 것 같습니다. 설정의 최대 토큰(지금 ${Number(S.maxTokens) || 4000})을 올려 보세요.`);
@@ -664,15 +728,21 @@
         act('[data-gg="clear"]', () => { state.selected.clear(); renderChips(); });
         act('.gg-segitem', function () { S.length = String($(this).data('len')); save(); renderOpts(); });
         act('[data-gg="imp"]', () => { S.allowImpersonation = !S.allowImpersonation; save(); renderOpts(); $('#gg_set_imp').prop('checked', S.allowImpersonation); });
+        act('[data-gg="tr"]', () => {
+            S.translate = !S.translate; save(); renderOpts(); $('#gg_set_translate').prop('checked', S.translate);
+            if (S.translate && state.index >= 0 && !state.trans[state.index]) translateAt(state.index); else renderTrans();
+        });
+        act('[data-gg="retrans"]', () => { if (state.index >= 0) translateAt(state.index, true); });
         act('[data-gg="go"]', onGo);
-        act('[data-gg="prev"]', () => { state.index--; renderResult(); });
-        act('[data-gg="next"]', () => { state.index++; renderResult(); });
+        const show = (d) => { state.index += d; renderResult(); if (S.translate && !state.trans[state.index]) translateAt(state.index); };
+        act('[data-gg="prev"]', () => show(-1));
+        act('[data-gg="next"]', () => show(1));
         act('[data-gg="alt"]', () => withText(saveAsAlternate));
         act('[data-gg="first"]', () => withText(saveAsFirst));
         act('[data-gg="chat"]', () => withText(addToChat));
         act('[data-gg="copy"]', () => withText(copyText));
         $panel.on('input', '[data-gg="instruction"]', function () { state.instruction = String($(this).val()); });
-        $panel.on('input', '[data-gg="out"]', function () { if (state.index >= 0) state.results[state.index] = String($(this).val()); });
+        $panel.on('input', '[data-gg="out"]', function () { if (state.index >= 0) { state.results[state.index] = String($(this).val()); renderTrans(); } });
         // 팝업이 Enter로 닫히지 않게 한다
         $panel.on('keydown', 'textarea', (e) => { if (e.key === 'Enter') e.stopPropagation(); });
     }
@@ -682,7 +752,7 @@
         const c = ctx();
         if (!$panel) buildPanel();
         const avatar = c.characters[c.characterId]?.avatar ?? null;
-        if (avatar !== lastAvatar) { state.results = []; state.index = -1; lastAvatar = avatar; }
+        if (avatar !== lastAvatar) { state.results = []; state.trans = []; state.index = -1; lastAvatar = avatar; }
         renderChips();
         renderOpts();
         q('styletext').val(S.styleText || '');
@@ -714,6 +784,7 @@
       <label class="checkbox_label" for="gg_set_imp"><input id="gg_set_imp" type="checkbox"><span>유저 사칭 허용</span></label>
       <label class="checkbox_label" for="gg_set_existing"><input id="gg_set_existing" type="checkbox"><span>기존 그리팅을 문체 참고로 넣기 (같은 장면은 피함)</span></label>
       <label class="checkbox_label" for="gg_set_macro"><input id="gg_set_macro" type="checkbox"><span>유저 이름을 {{user}}로 적게 하기</span></label>
+      <label class="checkbox_label" for="gg_set_translate"><input id="gg_set_translate" type="checkbox"><span>결과가 한국어가 아니면 읽기용 한글 번역 같이 보기 (모델 호출 1회 추가, 번역은 저장되지 않음)</span></label>
       <label for="gg_set_keywords">키워드 버튼 <small>(한 줄에 "묶음: 키워드, 키워드". 새로 넣는 키워드는 "표시=english"로 모델에 보낼 영어 문구를 정할 수 있음)</small></label>
       <textarea id="gg_set_keywords" class="text_pole" rows="4"></textarea>
       <label for="gg_set_styles">문체 버튼 <small>(형식은 위와 같음. 묶음 이름 끝에 *를 붙이면 그 묶음에서 하나만 고를 수 있음)</small></label>
@@ -750,6 +821,7 @@
         $('#gg_set_imp').prop('checked', S.allowImpersonation);
         $('#gg_set_existing').prop('checked', S.useExisting);
         $('#gg_set_macro').prop('checked', S.userMacro);
+        $('#gg_set_translate').prop('checked', S.translate);
 
         $('#gg_set_open').on('click', openPanel);
         $('#gg_set_profile').on('focus mousedown', fillProfiles).on('change', function () { S.profileId = String($(this).val()); save(); });
@@ -758,6 +830,7 @@
         $('#gg_set_imp').on('change', function () { S.allowImpersonation = this.checked; save(); if ($panel) renderOpts(); });
         $('#gg_set_existing').on('change', function () { S.useExisting = this.checked; save(); });
         $('#gg_set_macro').on('change', function () { S.userMacro = this.checked; save(); });
+        $('#gg_set_translate').on('change', function () { S.translate = this.checked; save(); if ($panel) { renderOpts(); renderTrans(); } });
         $('#gg_set_keywords').on('input', function () { S.keywords = String($(this).val()); save(); });
         $('#gg_set_styles').on('input', function () { S.styles = String($(this).val()); save(); });
         $('#gg_set_prompt').on('input', function () { S.prompt = String($(this).val()); save(); });
@@ -815,7 +888,7 @@
         const c = ctx();
         c.eventSource.on(c.eventTypes.CHAT_CHANGED, () => {
             const avatar = ctx().characters[ctx().characterId]?.avatar ?? null;
-            if (avatar !== lastAvatar) { state.results = []; state.index = -1; lastAvatar = avatar; }
+            if (avatar !== lastAvatar) { state.results = []; state.trans = []; state.index = -1; lastAvatar = avatar; }
             if ($panel) { renderSheets(); renderResult(); }
         });
         globalThis.GreetingGenerator = { state, get settings() { return S; }, open: openPanel, buildPrompt, readSheets };
