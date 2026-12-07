@@ -1,7 +1,7 @@
 /* Greeting Generator — 캐릭터 시트와 유저 시트를 읽어 그리팅(첫 메시지)을 만든다. */
 (() => {
     const MODULE = 'greeting_generator';
-    const VERSION = '0.2.1'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
+    const VERSION = '0.2.2'; // manifest.json과 같이 올린다. 화면에 보여서 어떤 버전이 돌고 있는지 확인할 수 있다.
     const ctx = () => SillyTavern.getContext();
 
     const OLD_PROMPT_1 = [
@@ -152,6 +152,11 @@
         long: { label: '길게', text: 'long, 6 or more paragraphs with rich description.' },
     };
 
+    const LANGS = {
+        en: { label: '영어로 생성하기', value: 'English', match: ['english', 'en', '영어'] },
+        ko: { label: '한국어로 생성하기', value: 'Korean', match: ['korean', 'ko', '한국어', '한글'] },
+    };
+
     const DEFAULTS = {
         profileId: '',
         maxTokens: 4000,
@@ -294,7 +299,7 @@
 
         const fmt = [`Length: ${LENGTHS[S.length]?.text || LENGTHS.medium.text}`];
         fmt.push(S.language.trim()
-            ? `Language: write in ${S.language.trim()}.`
+            ? `Language: write in ${S.language.trim()}, even if the character sheet, existing greetings or example dialogue are in another language.`
             : 'Language: write in the language of the existing greetings or example dialogue if there are any; otherwise in the language of the character sheet.');
         if (S.userMacro) fmt.push(`Whenever the user's name is needed, write the literal placeholder {{user}} instead of "${sheet.userName}".`);
         fmt.push(`Output only the text of ${sheet.charName}'s first message.`);
@@ -497,6 +502,7 @@
 
   <div class="gg-sec gg-opts">
     <div class="gg-seg" data-gg="length"></div>
+    <div class="gg-seg" data-gg="lang" title="고른 언어로 그리팅을 씁니다. 고른 것을 다시 누르면 풀리고, 카드의 언어를 따릅니다."></div>
     <div class="gg-toggle" role="button" tabindex="0" data-gg="imp" title="켜면 유저의 대사와 행동도 쓸 수 있습니다. 꺼도 직접 지시한 내용은 따릅니다.">
       <span class="gg-switch"></span><span>유저 사칭 허용</span>
     </div>
@@ -565,8 +571,16 @@
         q('styletoggle').attr('aria-expanded', String(!!S.styleOpen)).toggleClass('gg-open', !!S.styleOpen);
     }
 
+    // 설정의 '출력 언어'가 English/Korean이면 그 버튼이 켜진 것으로 본다. 그 밖의 값이나 빈 값이면 둘 다 꺼짐.
+    function langKey() {
+        const v = String(S.language || '').trim().toLowerCase();
+        return Object.keys(LANGS).find((k) => LANGS[k].match.includes(v)) || '';
+    }
+
     function renderOpts() {
         q('length').html(Object.entries(LENGTHS).map(([k, v]) => `<div class="gg-segitem${S.length === k ? ' gg-sel' : ''}" role="button" tabindex="0" data-len="${k}">${v.label}</div>`).join(''));
+        const lang = langKey();
+        q('lang').html(Object.entries(LANGS).map(([k, v]) => `<div class="gg-segitem${lang === k ? ' gg-sel' : ''}" role="button" tabindex="0" aria-pressed="${lang === k}" data-lang="${k}">${v.label}</div>`).join(''));
         q('imp').toggleClass('gg-on', !!S.allowImpersonation).attr('aria-pressed', String(!!S.allowImpersonation));
         q('tr').toggleClass('gg-on', !!S.translate).attr('aria-pressed', String(!!S.translate));
     }
@@ -726,7 +740,12 @@
             renderChips();
         });
         act('[data-gg="clear"]', () => { state.selected.clear(); renderChips(); });
-        act('.gg-segitem', function () { S.length = String($(this).data('len')); save(); renderOpts(); });
+        act('.gg-segitem[data-lang]', function () {
+            const k = String($(this).data('lang'));
+            S.language = langKey() === k ? '' : LANGS[k].value;
+            save(); renderOpts(); $('#gg_set_lang').val(S.language);
+        });
+        act('.gg-segitem[data-len]', function () { S.length = String($(this).data('len')); save(); renderOpts(); });
         act('[data-gg="imp"]', () => { S.allowImpersonation = !S.allowImpersonation; save(); renderOpts(); $('#gg_set_imp').prop('checked', S.allowImpersonation); });
         act('[data-gg="tr"]', () => {
             S.translate = !S.translate; save(); renderOpts(); $('#gg_set_translate').prop('checked', S.translate);
@@ -826,7 +845,7 @@
         $('#gg_set_open').on('click', openPanel);
         $('#gg_set_profile').on('focus mousedown', fillProfiles).on('change', function () { S.profileId = String($(this).val()); save(); });
         $('#gg_set_max').on('input', function () { S.maxTokens = Math.max(200, Number($(this).val()) || 4000); save(); });
-        $('#gg_set_lang').on('input', function () { S.language = String($(this).val()); save(); });
+        $('#gg_set_lang').on('input', function () { S.language = String($(this).val()); save(); if ($panel) renderOpts(); });
         $('#gg_set_imp').on('change', function () { S.allowImpersonation = this.checked; save(); if ($panel) renderOpts(); });
         $('#gg_set_existing').on('change', function () { S.useExisting = this.checked; save(); });
         $('#gg_set_macro').on('change', function () { S.userMacro = this.checked; save(); });

@@ -182,3 +182,9 @@
 .gg-settings .gg-set-body { display: flex; flex-direction: column; gap: 6px; }
 .gg-settings textarea { font-size: 13px; resize: vertical; }
 #gg_card_btn { white-space: nowrap; }
+
+/* 언어 선택: 좁은 화면에서도 두 칸이 한 줄에 들어가게 */
+#gg-panel .gg-seg[data-gg="lang"] .gg-segitem { white-space: nowrap; }
+@media (max-width: 480px) {
+    #gg-panel .gg-seg[data-gg="lang"] .gg-segitem { padding-left: 9px; padding-right: 9px; }
+}
